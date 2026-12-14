@@ -1,0 +1,185 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function memberPath(houseId, uid) {
+      return /databases/$(database)/documents/houses/$(houseId)/members/$(uid);
+    }
+
+    function housePath(houseId) {
+      return /databases/$(database)/documents/houses/$(houseId);
+    }
+
+    function userHousePath(uid, houseId) {
+      return /databases/$(database)/documents/users/$(uid)/houses/$(houseId);
+    }
+
+    function isMember(houseId) {
+      return signedIn() && exists(memberPath(houseId, request.auth.uid));
+    }
+
+    function isHouseOwner(houseId) {
+      return isMember(houseId)
+        && get(memberPath(houseId, request.auth.uid)).data.role == 'owner';
+    }
+
+    function isCreatingHouseOwner(houseId, uid) {
+      return signedIn()
+        && uid == request.auth.uid
+        && existsAfter(housePath(houseId))
+        && getAfter(housePath(houseId)).data.createdBy == request.auth.uid;
+    }
+
+    function validMemberDocument(uid) {
+      return request.resource.data.keys().hasOnly(['uid', 'role', 'joinedAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['owner', 'member']
+        && request.resource.data.joinedAt == request.time;
+    }
+
+    function validItemDocument() {
+      return request.resource.data.keys().hasOnly([
+          'name',
+          'category',
+          'status',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.category is string
+        && request.resource.data.category.size() > 0
+        && request.resource.data.category.size() <= 40
+        && request.resource.data.status in ['tem', 'pouco', 'acabou']
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /users/{uid}/houses/{houseId} {
+      allow read: if signedIn() && request.auth.uid == uid;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'houseId',
+          'role',
+          'joinedAt'
+        ])
+        && request.resource.data.houseId == houseId
+        && request.resource.data.role in ['owner', 'member']
+        && request.resource.data.joinedAt == request.time
+        && existsAfter(memberPath(houseId, uid))
+        && getAfter(memberPath(houseId, uid)).data.uid == uid
+        && getAfter(memberPath(houseId, uid)).data.role
+          == request.resource.data.role
+        && (
+          request.auth.uid == uid
+          || isHouseOwner(houseId)
+        );
+
+      allow delete: if signedIn()
+        && !existsAfter(memberPath(houseId, uid))
+        && (
+          request.auth.uid == uid
+          || (uid != request.auth.uid && isHouseOwner(houseId))
+        );
+
+      allow update: if false;
+    }
+
+    match /houses/{houseId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'name',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(memberPath(houseId, request.auth.uid))
+        && getAfter(memberPath(houseId, request.auth.uid)).data.role == 'owner'
+        && existsAfter(userHousePath(request.auth.uid, houseId))
+        && getAfter(userHousePath(request.auth.uid, houseId)).data.role == 'owner';
+
+      allow read: if isMember(houseId);
+
+      allow update: if isHouseOwner(houseId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'updatedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+
+      match /members/{uid} {
+        allow get: if isMember(houseId);
+        allow list: if isMember(houseId);
+
+        allow create: if validMemberDocument(uid)
+          && existsAfter(userHousePath(uid, houseId))
+          && getAfter(userHousePath(uid, houseId)).data.role
+            == request.resource.data.role
+          && (
+            (isHouseOwner(houseId)
+              && request.resource.data.role == 'member')
+            || (isCreatingHouseOwner(houseId, uid)
+              && request.resource.data.role == 'owner')
+          );
+
+        allow update: if isHouseOwner(houseId)
+          && uid != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['role'])
+          && request.resource.data.role == 'member';
+
+        allow delete: if !existsAfter(userHousePath(uid, houseId))
+          && (
+            (isHouseOwner(houseId) && uid != request.auth.uid)
+            || (signedIn()
+              && request.auth.uid == uid
+              && resource.data.role == 'member')
+          );
+
+      }
+
+      match /items/{itemId} {
+        allow read: if isMember(houseId);
+
+        allow create: if isMember(houseId)
+          && validItemDocument()
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if isMember(houseId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'name',
+              'category',
+              'status',
+              'updatedBy',
+              'updatedAt'
+            ])
+          && validItemDocument();
+
+        allow delete: if isMember(houseId)
+          && (
+            resource.data.createdBy == request.auth.uid
+            || isHouseOwner(houseId)
+          );
+      }
+    }
+  }
+}

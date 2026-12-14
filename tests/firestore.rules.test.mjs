@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { after, before, beforeEach, test } from 'node:test'
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from '@firebase/rules-unit-testing'
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore'
+
+const projectId = 'demo-toca-rules'
+const rules = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8')
+let environment
+
+before(async () => {
+  environment = await initializeTestEnvironment({
+    projectId,
+    firestore: { rules },
+  })
+})
+
+after(async () => {
+  await environment?.cleanup()
+})
+
+beforeEach(async () => {
+  await environment.clearFirestore()
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const database = context.firestore()
+    await setDoc(doc(database, 'houses/home'), {
+      name: 'Casa',
+      createdBy: 'owner',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+    await setDoc(doc(database, 'houses/home/members/owner'), {
+      uid: 'owner',
+      role: 'owner',
+      joinedAt: serverTimestamp(),
+    })
+    await setDoc(doc(database, 'houses/home/members/resident'), {
+      uid: 'resident',
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    })
+    await setDoc(doc(database, 'users/owner/houses/home'), {
+      houseId: 'home',
+      role: 'owner',
+      joinedAt: serverTimestamp(),
+    })
+    await setDoc(doc(database, 'users/resident/houses/home'), {
+      houseId: 'home',
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    })
+    await setDoc(doc(database, 'houses/home/items/cafe'), {
+      name: 'Café',
+      category: 'Mercearia',
+      status: 'tem',
+      createdBy: 'resident',
+      updatedBy: 'resident',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  })
+})
+
+test('blocks a non-member from reading a household item', async () => {
+  const database = environment.authenticatedContext('outsider').firestore()
+  await assertFails(getDoc(doc(database, 'houses/home/items/cafe')))
+})
+
+test('allows a user to query only their own household index', async () => {
+  const database = environment.authenticatedContext('resident').firestore()
+  const ownHouses = collection(database, 'users/resident/houses')
+  const snapshot = await assertSucceeds(getDocs(ownHouses))
+  assert.equal(snapshot.size, 1)
+
+  const otherHouses = collection(database, 'users/owner/houses')
+  await assertFails(getDocs(otherHouses))
+})
+
+test('allows a member to update an item status as themselves', async () => {
+  const database = environment.authenticatedContext('resident').firestore()
+  await assertSucceeds(
+    updateDoc(doc(database, 'houses/home/items/cafe'), {
+      status: 'pouco',
+      updatedBy: 'resident',
+      updatedAt: serverTimestamp(),
+    }),
+  )
+})
+
+test('rejects invalid statuses and attempts to attribute changes to another member', async () => {
+  const database = environment.authenticatedContext('resident').firestore()
+  const item = doc(database, 'houses/home/items/cafe')
+
+  await assertFails(
+    updateDoc(item, {
+      status: 'quase',
+      updatedBy: 'resident',
+      updatedAt: serverTimestamp(),
+    }),
+  )
+  await assertFails(
+    updateDoc(item, {
+      status: 'acabou',
+      updatedBy: 'owner',
+      updatedAt: serverTimestamp(),
+    }),
+  )
+})
+
+test('allows the owner to add a member but not a regular member', async () => {
+  const ownerDatabase = environment.authenticatedContext('owner').firestore()
+  const memberBatch = writeBatch(ownerDatabase)
+  memberBatch.set(doc(ownerDatabase, 'houses/home/members/new-resident'), {
+    uid: 'new-resident',
+    role: 'member',
+    joinedAt: serverTimestamp(),
+  })
+  memberBatch.set(doc(ownerDatabase, 'users/new-resident/houses/home'), {
+    houseId: 'home',
+    role: 'member',
+    joinedAt: serverTimestamp(),
+  })
+  await assertSucceeds(
+    memberBatch.commit(),
+  )
+
+  const residentDatabase = environment.authenticatedContext('resident').firestore()
+  const outsiderBatch = writeBatch(residentDatabase)
+  outsiderBatch.set(doc(residentDatabase, 'houses/home/members/another-resident'), {
+      uid: 'another-resident',
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    })
+  outsiderBatch.set(
+    doc(residentDatabase, 'users/another-resident/houses/home'),
+    {
+      houseId: 'home',
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    },
+  )
+  await assertFails(outsiderBatch.commit())
+})
+
+test('requires owner member removal to delete both membership records', async () => {
+  const ownerDatabase = environment.authenticatedContext('owner').firestore()
+  const incompleteRemoval = writeBatch(ownerDatabase)
+  incompleteRemoval.delete(doc(ownerDatabase, 'houses/home/members/resident'))
+  await assertFails(incompleteRemoval.commit())
+
+  const removal = writeBatch(ownerDatabase)
+  removal.delete(doc(ownerDatabase, 'houses/home/members/resident'))
+  removal.delete(doc(ownerDatabase, 'users/resident/houses/home'))
+  await assertSucceeds(removal.commit())
+
+  const residentDatabase = environment.authenticatedContext('resident').firestore()
+  await assertFails(getDoc(doc(residentDatabase, 'houses/home')))
+})
+
+test('creates a household and its owner membership atomically', async () => {
+  const database = environment.authenticatedContext('new-owner').firestore()
+  const batch = writeBatch(database)
+
+  batch.set(doc(database, 'houses/new-home'), {
+    name: 'Nova casa',
+    createdBy: 'new-owner',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  })
+  batch.set(doc(database, 'houses/new-home/members/new-owner'), {
+    uid: 'new-owner',
+    role: 'owner',
+    joinedAt: serverTimestamp(),
+  })
+  batch.set(doc(database, 'users/new-owner/houses/new-home'), {
+    houseId: 'new-home',
+    role: 'owner',
+    joinedAt: serverTimestamp(),
+  })
+
+  await assertSucceeds(batch.commit())
+})
