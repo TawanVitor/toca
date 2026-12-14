@@ -21,6 +21,10 @@ ao Firebase Spark para Auth e Firestore, com o frontend publicado no Vercel
 Hobby por integração Git. Cloud Functions foi removido da configuração de
 deploy para evitar ativar serviços sujeitos a cobrança.
 
+O banco Firestore `(default)` já foi criado em `southamerica-east1`, e as
+regras/índices testados foram publicados. O provedor de login por e-mail/senha
+está ativo, e o domínio `toca-eta.vercel.app` está autorizado no Firebase Auth.
+
 Para manter o custo em zero, **não associe uma conta de faturamento nem mude
 para o Blaze**. No Spark, os limites gratuitos atuais incluem 50 mil leituras e
 20 mil gravações do Firestore por dia, 1 GiB de dados armazenados e 10 GiB/mês
@@ -30,10 +34,9 @@ gratuito para uso pessoal/não comercial, sujeito às próprias cotas. Consulte
 os [preços do Firebase](https://firebase.google.com/pricing) e o
 [plano Hobby do Vercel](https://vercel.com/docs/plans/hobby).
 
-1. Ative a API do Firestore no Google Cloud Console e crie o banco gratuito em
-   `southamerica-east1`. Não habilite faturamento.
-2. No Console do Firebase, habilite o provedor de e-mail/senha em Authentication.
-3. Publique o frontend no Vercel:
+1. Para outros ambientes Vercel, adicione o respectivo domínio em
+   **Authentication → Configurações → Domínios autorizados** no Firebase.
+2. Publique o frontend no Vercel:
 
    ```sh
    npm run build
@@ -45,7 +48,7 @@ os [preços do Firebase](https://firebase.google.com/pricing) e o
    `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`,
    `VITE_FIREBASE_MESSAGING_SENDER_ID` e `VITE_FIREBASE_APP_ID` a partir do
    `.env` local. Não adicione `.env` ao Git.
-4. Publique somente regras e índices do Firestore:
+3. Publique somente regras e índices do Firestore:
 
    ```sh
    npx firebase-tools deploy --only firestore:rules,firestore:indexes
@@ -79,18 +82,13 @@ npm run lint
 npm run test:rules
 ```
 
-## Pendências para ativação
+## Próximo teste
 
-- **Firestore API/banco:** a CLI ainda não consegue acessar a API. Ative-a
-  [no Google Cloud Console](https://console.developers.google.com/apis/api/firestore.googleapis.com/overview?project=toca-ba7bc)
-  e crie o banco padrão na região `southamerica-east1`, sem habilitar billing.
-- **Authentication:** habilite e-mail/senha no Console do Firebase.
-- **Notificações:** avisos dentro do app funcionam em tempo real; notificações
-  do sistema com o app fechado não fazem parte do modo Spark.
-- **Vercel:** conecte o repositório Git, configure as variáveis de ambiente e
-  publique com `npm run build` / `dist`.
-- **Regras:** depois de ativar o Firestore, publique somente regras e índices
-  com o comando acima.
+O Firebase Auth por e-mail/senha e o domínio Vercel já estão configurados. No
+site publicado, recarregue a página e crie sua conta ou entre com uma conta
+existente; depois, crie uma casa para validar as gravações no Firestore. Se
+aparecer um erro, copie somente o código/mensagem — nunca compartilhe senha ou
+o arquivo `.env`.
 
 O app tem cadastro/login, criação de casas, adição de moradores pelo UID
 Firebase, lista sincronizada e atualização de status. Para adicionar alguém,
