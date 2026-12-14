@@ -135,6 +135,101 @@
   font-size: 25px;
 }
 
+.house-hub {
+  margin-top: 18px;
+}
+
+.house-hub-options {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.house-hub-option {
+  display: flex;
+  width: 100%;
+  min-height: 64px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.house-hub-option:hover .house-hub-copy strong {
+  color: var(--olive);
+}
+
+.house-hub-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--olive);
+  color: #fffdf6;
+}
+
+.house-hub-icon svg {
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.house-hub-copy {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+}
+
+.house-hub-copy strong {
+  color: var(--heading);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.house-hub-copy small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.house-hub-chevron {
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.join-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.join-id code {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.hub-back-button {
+  margin-top: 14px;
+  padding-left: 0;
+}
+
 .form-description {
   margin: 0 0 18px;
   color: var(--muted);

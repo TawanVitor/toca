@@ -91,6 +91,7 @@ aparecer um erro, copie somente o código/mensagem — nunca compartilhe senha o
 o arquivo `.env`.
 
 O app tem cadastro/login, criação de casas, adição de moradores pelo UID
-Firebase, lista sincronizada e atualização de status. Para adicionar alguém,
-essa pessoa cria uma conta e compartilha o UID; o owner adiciona o UID na seção
-**Moradores**.
+Firebase, lista sincronizada e atualização de status. Depois do cadastro, o hub
+permite criar uma casa ou escolher a opção de entrar em uma casa existente.
+Nesse caso, a pessoa compartilha o UID da conta; o responsável adiciona esse UID
+na seção **Moradores**, e a casa aparece automaticamente na lista dela.

@@ -9,7 +9,7 @@ import {
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth'
 import './App.css'
 import AuthPanel from './AuthPanel'
-import CreateHousePanel from './CreateHousePanel'
+import HouseHubPanel from './HouseHubPanel'
 import {
   addHouseItem,
   addHouseMember,
@@ -106,7 +106,7 @@ function App() {
   const [newItemName, setNewItemName] = useState('')
   const [newItemCategory, setNewItemCategory] = useState('Mercearia')
   const [newMemberUid, setNewMemberUid] = useState('')
-  const [showCreateHouse, setShowCreateHouse] = useState(false)
+  const [showHouseHub, setShowHouseHub] = useState(false)
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -121,6 +121,7 @@ function App() {
       (authenticatedUser) => {
         setUser(authenticatedUser)
         setAuthError('')
+        setShowHouseHub(false)
         setHouses([])
         setHousesError('')
         setHousesLoading(Boolean(authenticatedUser))
@@ -149,6 +150,7 @@ function App() {
       (nextHouses) => {
         setHouses(nextHouses)
         setHousesError('')
+        if (nextHouses.length > 0) setShowHouseHub(false)
         const nextSelectedHouseId = nextHouses.some(
           (house) => house.id === selectedHouseIdRef.current,
         )
@@ -256,7 +258,7 @@ function App() {
   async function handleCreateHouse(name: string) {
     if (!user) throw new Error('Entre na sua conta antes de criar uma casa.')
     await createHouse(name, user)
-    setShowCreateHouse(false)
+    setShowHouseHub(false)
   }
 
   async function handleAddItem(event: FormEvent<HTMLFormElement>) {
@@ -366,6 +368,7 @@ function App() {
               value={selectedHouseId}
               onChange={(event) => {
                 const nextHouseId = event.target.value
+                setShowHouseHub(false)
                 selectedHouseIdRef.current = nextHouseId
                 setSelectedHouseId(nextHouseId)
                 setItems([])
@@ -423,14 +426,17 @@ function App() {
         <p className="form-error" role="alert">
           Não foi possível carregar suas casas: {housesError}
         </p>
-      ) : houses.length === 0 || showCreateHouse ? (
-        <CreateHousePanel onCreate={handleCreateHouse} />
+      ) : houses.length === 0 || showHouseHub ? (
+        <HouseHubPanel
+          uid={user.uid}
+          onCopyUid={() => void copyMyUid()}
+          onCreate={handleCreateHouse}
+          errorMessage={actionError}
+          notice={notice}
+          onBack={houses.length > 0 ? () => setShowHouseHub(false) : undefined}
+        />
       ) : selectedHouse ? (
         <>
-          {showCreateHouse ? (
-            <CreateHousePanel onCreate={handleCreateHouse} />
-          ) : (
-            <>
               <section className="shopping-card" aria-labelledby="shopping-title">
                 <div className="card-topline">
                   <p>NA PRÓXIMA COMPRA TRAZER</p>
@@ -675,12 +681,10 @@ function App() {
               <button
                 className="text-button create-house-button"
                 type="button"
-                onClick={() => setShowCreateHouse(true)}
+                onClick={() => setShowHouseHub(true)}
               >
-                Criar outra casa
+                Adicionar ou entrar em outra casa
               </button>
-            </>
-          )}
         </>
       ) : (
         <p className="loading-message">Selecionando uma casa...</p>

@@ -2,9 +2,10 @@ import { useState, type FormEvent } from 'react'
 
 type Props = {
   onCreate: (name: string) => Promise<void>
+  onCancel: () => void
 }
 
-export default function CreateHousePanel({ onCreate }: Props) {
+export default function CreateHousePanel({ onCreate, onCancel }: Props) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
@@ -36,6 +37,9 @@ export default function CreateHousePanel({ onCreate }: Props) {
       <p className="form-description">
         Sua conta será a responsável por convidar os outros moradores.
       </p>
+      <button className="text-button hub-back-button" type="button" onClick={onCancel}>
+        Voltar às opções
+      </button>
       <form className="auth-form" onSubmit={submit}>
         <label>
           Nome da casa
