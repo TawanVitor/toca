@@ -8,6 +8,7 @@ import {
 } from '@firebase/rules-unit-testing'
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -89,15 +90,78 @@ test('allows a user to query only their own household index', async () => {
   await assertFails(getDocs(otherHouses))
 })
 
-test('allows a member to update an item status as themselves', async () => {
-  const database = environment.authenticatedContext('resident').firestore()
-  await assertSucceeds(
-    updateDoc(doc(database, 'houses/home/items/cafe'), {
-      status: 'pouco',
-      updatedBy: 'resident',
+test('allows users to register and delete only their own Android push token', async () => {
+  const residentDatabase = environment.authenticatedContext('resident').firestore()
+  const residentToken = doc(residentDatabase, 'users/resident/devices/device-hash')
+  await assertSucceeds(setDoc(residentToken, {
+    token: 'fcm-registration-token',
+    platform: 'android',
+    updatedAt: serverTimestamp(),
+  }))
+  await assertFails(getDoc(residentToken))
+  await assertSucceeds(deleteDoc(residentToken))
+
+  const ownerDatabase = environment.authenticatedContext('owner').firestore()
+  await assertFails(
+    setDoc(doc(ownerDatabase, 'users/resident/devices/another-device'), {
+      token: 'fcm-registration-token',
+      platform: 'android',
       updatedAt: serverTimestamp(),
     }),
   )
+})
+
+test('allows a member to update an item status as themselves', async () => {
+  const database = environment.authenticatedContext('resident').firestore()
+  const batch = writeBatch(database)
+  batch.update(doc(database, 'houses/home/items/cafe'), {
+    status: 'pouco',
+    updatedBy: 'resident',
+    updatedAt: serverTimestamp(),
+  })
+  batch.set(doc(database, 'houses/home/activity/activity-1'), {
+    itemId: 'cafe',
+    itemName: 'Café',
+    status: 'pouco',
+    actorUid: 'resident',
+    actorName: 'Morador',
+    createdAt: serverTimestamp(),
+  })
+  await assertSucceeds(batch.commit())
+  const activity = await assertSucceeds(
+    getDoc(doc(database, 'houses/home/activity/activity-1')),
+  )
+  assert.equal(activity.data().itemName, 'Café')
+})
+
+test('rejects activity entries without a matching item status update', async () => {
+  const database = environment.authenticatedContext('resident').firestore()
+  await assertFails(
+    setDoc(doc(database, 'houses/home/activity/unmatched'), {
+      itemId: 'cafe',
+      itemName: 'Café',
+      status: 'pouco',
+      actorUid: 'resident',
+      actorName: 'Morador',
+      createdAt: serverTimestamp(),
+    }),
+  )
+
+  const batch = writeBatch(database)
+  batch.update(doc(database, 'houses/home/items/cafe'), {
+    status: 'acabou',
+    updatedBy: 'resident',
+    updatedAt: serverTimestamp(),
+  })
+  batch.set(doc(database, 'houses/home/activity/wrong-actor'), {
+    itemId: 'cafe',
+    itemName: 'Café',
+    status: 'acabou',
+    actorUid: 'owner',
+    actorName: 'Responsável',
+    createdAt: serverTimestamp(),
+  })
+  await assertFails(batch.commit())
 })
 
 test('rejects invalid statuses and attempts to attribute changes to another member', async () => {

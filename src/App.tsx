@@ -6,10 +6,24 @@ import {
   useState,
   type FormEvent,
 } from 'react'
+import type { PluginListenerHandle } from '@capacitor/core'
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth'
 import './App.css'
+import { ActivityBell } from './ActivityBell'
 import AuthPanel from './AuthPanel'
 import HouseHubPanel from './HouseHubPanel'
+import {
+  checkAndroidUpdate,
+  installAndroidUpdate,
+  listenForAndroidUpdateFailure,
+  listenForAndroidUpdateReady,
+  type AndroidUpdate,
+} from './android-app-update'
+import {
+  isAndroidApp,
+  registerAndroidPush,
+  unregisterAndroidPush,
+} from './android-push'
 import {
   addHouseItem,
   addHouseMember,
@@ -102,6 +116,11 @@ function App() {
   const [membersError, setMembersError] = useState('')
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
+  const [androidUpdate, setAndroidUpdate] = useState<AndroidUpdate | null>(null)
+  const [updateError, setUpdateError] = useState('')
+  const [updatingApp, setUpdatingApp] = useState(false)
+  const [registeringPush, setRegisteringPush] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
   const [filter, setFilter] = useState<Filter>('todos')
   const [newItemName, setNewItemName] = useState('')
   const [newItemCategory, setNewItemCategory] = useState('Mercearia')
@@ -114,12 +133,50 @@ function App() {
   }, [theme])
 
   useEffect(() => {
+    if (!isAndroidApp()) return
+
+    let active = true
+    void checkAndroidUpdate().then(
+      (update) => {
+        if (active) setAndroidUpdate(update)
+      },
+      (error: unknown) => {
+        if (active) setUpdateError(errorText(error))
+      },
+    )
+    let updateFailureListener: PluginListenerHandle | undefined
+    let updateReadyListener: PluginListenerHandle | undefined
+    void listenForAndroidUpdateFailure((message) => {
+      if (active) {
+        setUpdatingApp(false)
+        setUpdateError(message)
+      }
+    }).then((listener) => {
+      if (active) updateFailureListener = listener
+      else void listener.remove()
+    })
+    void listenForAndroidUpdateReady(() => {
+      if (active) setUpdatingApp(false)
+    }).then((listener) => {
+      if (active) updateReadyListener = listener
+      else void listener.remove()
+    })
+
+    return () => {
+      active = false
+      void updateFailureListener?.remove()
+      void updateReadyListener?.remove()
+    }
+  }, [])
+
+  useEffect(() => {
     if (!auth) return
 
     return onAuthStateChanged(
       auth,
       (authenticatedUser) => {
         setUser(authenticatedUser)
+        setPushEnabled(false)
         setAuthError('')
         setShowHouseHub(false)
         setHouses([])
@@ -142,6 +199,23 @@ function App() {
       },
     )
   }, [])
+
+  useEffect(() => {
+    if (!user || !isAndroidApp()) return
+
+    let active = true
+    void registerAndroidPush(user.uid, false).then(
+      (enabled) => {
+        if (active) setPushEnabled(enabled)
+      },
+      (error: unknown) => {
+        if (active) setActionError(errorText(error))
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [user])
 
   useEffect(() => {
     if (!user || !db) return
@@ -249,9 +323,47 @@ function App() {
     if (!auth) return
     setAuthError('')
     try {
+      if (user && isAndroidApp()) {
+        await unregisterAndroidPush(user.uid)
+      }
       await signOut(auth)
     } catch (error) {
       setAuthError(errorText(error))
+    }
+  }
+
+  async function handleEnablePush() {
+    if (!user) return
+    setRegisteringPush(true)
+    setActionError('')
+    try {
+      const enabled = await registerAndroidPush(user.uid, true)
+      setPushEnabled(enabled)
+      setNotice('Notificações ativadas neste aparelho.')
+    } catch (error) {
+      setActionError(errorText(error))
+    } finally {
+      setRegisteringPush(false)
+    }
+  }
+
+  async function handleInstallAndroidUpdate() {
+    if (!androidUpdate) return
+    setUpdatingApp(true)
+    setUpdateError('')
+    try {
+      const result = await installAndroidUpdate(androidUpdate.downloadUrl)
+      if (result.permissionRequired) {
+        setNotice(
+          'Permita a instalação de apps para o Toca nas configurações e toque em Atualizar novamente.',
+        )
+        setUpdatingApp(false)
+      } else {
+        setNotice('Download iniciado. O instalador do Android abrirá ao terminar.')
+      }
+    } catch (error) {
+      setUpdateError(errorText(error))
+      setUpdatingApp(false)
     }
   }
 
@@ -287,7 +399,13 @@ function App() {
     setActionError('')
     setNotice('')
     try {
-      await setHouseItemStatus(selectedHouseId, itemId, status, user.uid)
+      await setHouseItemStatus(
+        selectedHouseId,
+        itemId,
+        status,
+        user.uid,
+        user.displayName || user.email || 'Morador',
+      )
     } catch (error) {
       setActionError(errorText(error))
     }
@@ -351,11 +469,21 @@ function App() {
     )
   }
 
+  function openActivityItem(itemId: string) {
+    setShowHouseHub(false)
+    setFilter('todos')
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`house-item-${itemId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+  }
+
   return (
-    <main className="app-shell">
+    <main className={user ? 'app-shell' : 'app-shell auth-shell'}>
       <header className="topbar">
         <div className="brand">
-          <img className="brand-logo" src="/toca-logo-512.png" alt="" />
+          <img className="brand-logo" src="/toca-main.png" alt="" />
           <div>
             <p className="eyebrow">A LISTA DA CASA</p>
             <h1>Toca</h1>
@@ -385,6 +513,14 @@ function App() {
               ))}
             </select>
           )}
+          {user && selectedHouseId && (
+            <ActivityBell
+              key={`${selectedHouseId}:${user.uid}`}
+              houseId={selectedHouseId}
+              uid={user.uid}
+              onOpenItem={openActivityItem}
+            />
+          )}
           {user && (
             <button
               className="sign-out-button"
@@ -406,6 +542,37 @@ function App() {
           </button>
         </div>
       </header>
+
+      {user && isAndroidApp() && !pushEnabled && (
+        <aside className="android-notification-banner">
+          <span>Ative os avisos para receber notificações sobre os itens da casa.</span>
+          <button
+            className="sign-out-button"
+            type="button"
+            onClick={() => void handleEnablePush()}
+            disabled={registeringPush}
+          >
+            {registeringPush ? 'Ativando...' : 'Ativar avisos'}
+          </button>
+        </aside>
+      )}
+      {androidUpdate && (
+        <aside className="app-update-banner" aria-live="polite">
+          <span>
+            Toca {androidUpdate.versionName} está disponível.
+            {androidUpdate.releaseNotes ? ` ${androidUpdate.releaseNotes}` : ''}
+          </span>
+          <button
+            className="sign-out-button"
+            type="button"
+            onClick={() => void handleInstallAndroidUpdate()}
+            disabled={updatingApp}
+          >
+            {updatingApp ? 'Baixando...' : 'Atualizar'}
+          </button>
+        </aside>
+      )}
+      {updateError && <p className="form-error" role="alert">{updateError}</p>}
 
       {!isFirebaseConfigured ? (
         <section className="form-panel">
@@ -605,7 +772,11 @@ function App() {
                         </h2>
                         <ul className="item-list">
                           {categoryItems.map((item) => (
-                            <li className="item-row" key={item.id}>
+                            <li
+                              className="item-row"
+                              id={`house-item-${item.id}`}
+                              key={item.id}
+                            >
                               <span className="item-name">{item.name}</span>
                               <div className="item-controls">
                                 <select

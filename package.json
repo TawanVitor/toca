@@ -6,17 +6,25 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:android": "npm run build && cap sync android",
+    "assets:android": "capacitor-assets generate --android --assetPath assets --iconBackgroundColor '#0b1307' --iconBackgroundColorDark '#0b1307' --splashBackgroundColor '#0b1307' --splashBackgroundColorDark '#0b1307'",
+    "android:open": "cap open android",
     "lint": "oxlint",
     "test:rules": "npx --yes firebase-tools emulators:exec --only firestore --project demo-toca-rules \"node --test tests/firestore.rules.test.mjs\"",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/push-notifications": "^9.0.2",
     "firebase": "^13.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.0",
     "@firebase/rules-unit-testing": "^6.0.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",

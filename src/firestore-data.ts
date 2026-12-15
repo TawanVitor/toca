@@ -1,11 +1,12 @@
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
   serverTimestamp,
-  updateDoc,
+  setDoc,
   writeBatch,
   type Firestore,
   type Unsubscribe,
@@ -44,6 +45,36 @@ function getDatabase(): Firestore {
     throw new Error('Configure o Firebase antes de usar os dados da casa.')
   }
   return db
+}
+
+async function deviceTokenId(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(token),
+  )
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+}
+
+export async function saveAndroidDeviceToken(
+  uid: string,
+  token: string,
+): Promise<void> {
+  const id = await deviceTokenId(token)
+  await setDoc(doc(getDatabase(), 'users', uid, 'devices', id), {
+    token,
+    platform: 'android',
+    updatedAt: serverTimestamp(),
+  })
+}
+
+export async function deleteAndroidDeviceToken(
+  uid: string,
+  token: string,
+): Promise<void> {
+  const id = await deviceTokenId(token)
+  await deleteDoc(doc(getDatabase(), 'users', uid, 'devices', id))
 }
 
 function isItemStatus(value: unknown): value is ItemStatus {
@@ -209,12 +240,36 @@ export async function setHouseItemStatus(
   itemId: string,
   status: ItemStatus,
   userId: string,
+  actorName: string,
 ): Promise<void> {
-  await updateDoc(doc(getDatabase(), 'houses', houseId, 'items', itemId), {
+  const database = getDatabase()
+  const itemRef = doc(database, 'houses', houseId, 'items', itemId)
+  const itemSnapshot = await getDoc(itemRef)
+  if (!itemSnapshot.exists()) {
+    throw new Error(`O item ${itemId} não existe mais nesta casa.`)
+  }
+
+  const itemName = itemSnapshot.data().name
+  if (typeof itemName !== 'string' || itemName.length === 0) {
+    throw new Error(`O nome do item ${itemId} é inválido.`)
+  }
+  if (itemSnapshot.data().status === status) return
+
+  const batch = writeBatch(database)
+  batch.update(itemRef, {
     status,
     updatedBy: userId,
     updatedAt: serverTimestamp(),
   })
+  batch.set(doc(collection(database, 'houses', houseId, 'activity')), {
+    itemId,
+    itemName,
+    status,
+    actorUid: userId,
+    actorName: actorName.trim().slice(0, 80) || 'Morador',
+    createdAt: serverTimestamp(),
+  })
+  await batch.commit()
 }
 
 export async function addHouseMember(

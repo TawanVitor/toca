@@ -40,7 +40,9 @@ export const notifyHouseholdWhenItemNeedsRestocking = onDocumentUpdated(
       .get()
     const recipients = members.docs.filter((member) => member.id !== actorUid)
     const deviceSnapshots = await Promise.all(
-      recipients.map((member) => member.ref.collection('devices').get()),
+      recipients.map((member) =>
+        firestore.collection('users').doc(member.id).collection('devices').get(),
+      ),
     )
     const devices = deviceSnapshots.flatMap((snapshot) =>
       snapshot.docs.map((device) => ({
@@ -64,10 +66,14 @@ export const notifyHouseholdWhenItemNeedsRestocking = onDocumentUpdated(
       const batch = tokenDevices.slice(offset, offset + 500)
       const response = await messaging.sendEachForMulticast({
         tokens: batch.map((device) => device.token),
+        notification: { title, body },
         data: {
           title,
           body,
           url: `/?house=${encodeURIComponent(houseId)}&item=${encodeURIComponent(itemId)}`,
+        },
+        android: {
+          priority: 'high',
         },
         webpush: {
           headers: { Urgency: 'high' },

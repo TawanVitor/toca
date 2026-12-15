@@ -8,11 +8,41 @@
   padding: 38px 0 28px;
 }
 
+.app-shell.auth-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.auth-shell > .form-panel[aria-labelledby="auth-title"] {
+  align-self: center;
+}
+
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin: 0 2px 22px;
+}
+
+.app-update-banner,
+.android-notification-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.android-notification-banner {
+  margin-bottom: 16px;
 }
 
 .header-actions {
@@ -28,9 +58,9 @@
 }
 
 .brand-logo {
-  width: 50px;
-  height: 50px;
-  flex: 0 0 50px;
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
   object-fit: contain;
 }
 
@@ -869,8 +899,8 @@ input:focus-visible {
   }
 
   .brand-logo {
-    width: 42px;
-    height: 42px;
-    flex-basis: 42px;
+    width: 48px;
+    height: 48px;
+    flex-basis: 48px;
   }
 }

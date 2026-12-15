@@ -2,7 +2,7 @@
 
 PWA de lista de compras compartilhada por moradores, com React, Vite e Firebase.
 O visual usa tons de oliva, dourado e madeira, tem modo claro/escuro e uma
-atmosfera de fantasia campestre discreta, sem imagens ou marcas de terceiros.
+atmosfera de fantasia campestre discreta, com identidade visual própria.
 
 ## Rodar localmente
 
@@ -18,8 +18,9 @@ O projeto Firebase `toca-ba7bc` e o app Web `Toca` já foram confirmados e
 registrados pela CLI. `.firebaserc`, `firebase.json` e as credenciais públicas
 do app Web em `.env` também já estão preparados. A configuração foi limitada
 ao Firebase Spark para Auth e Firestore, com o frontend publicado no Vercel
-Hobby por integração Git. Cloud Functions foi removido da configuração de
-deploy para evitar ativar serviços sujeitos a cobrança.
+Hobby por integração Git. O envio de push em segundo plano usa uma Cloud
+Function; a publicação dessa função exige o plano Blaze e associação de
+faturamento. Ela não é implantada automaticamente.
 
 O banco Firestore `(default)` já foi criado em `southamerica-east1`, e as
 regras/índices testados foram publicados. O provedor de login por e-mail/senha
@@ -57,8 +58,57 @@ os [preços do Firebase](https://firebase.google.com/pricing) e o
 O Vercel hospeda `dist/`, que contém o app e o service worker instalável. O app
 mostra avisos em tempo real na lista quando outro morador marca um item como
 `pouco` ou `acabou`, desde que o app esteja aberto. Push do sistema em segundo
-plano não está incluído: exigiria um servidor que não faz parte deste modo
-gratuito.
+plano no Android requer cadastrar o app Android no Firebase e implantar a
+Cloud Function abaixo; isso muda o projeto do Spark para o Blaze e pode gerar
+cobranças.
+
+## APK Android
+
+O projeto Android usa Capacitor e o identificador fixo
+`com.tawanvitor.toca`.
+
+`public/toca-main.png` aparece no cabeçalho web e na tela de abertura Android.
+O logo anterior continua como favicon, ícone PWA e ícone de instalação Android;
+para regenerar os recursos nativos a partir de `assets/`, use
+`npm run assets:android`.
+
+1. No Firebase Console, cadastre um app Android com o identificador acima e
+   baixe `google-services.json` para `android/app/google-services.json`.
+   Mantenha esse arquivo local; não o publique no Git.
+2. Gere e sincronize os arquivos do app:
+
+   ```sh
+   npm run build:android
+   npx cap open android
+   ```
+
+   No Android Studio, gere um APK assinado para distribuição. Guarde o arquivo
+   de assinatura (keystore) e suas senhas em local seguro: toda versão futura
+   precisa ser assinada com a mesma chave para atualizar o APK instalado.
+3. Implante as regras do Firestore e a função que envia os pushs:
+
+   ```sh
+   npx firebase-tools deploy --only firestore:rules,functions
+   ```
+
+   O Firebase exige o plano Blaze para Cloud Functions. Sem a função publicada,
+   o cadastro de tokens continua funcionando, mas os pushs em segundo plano
+   não serão enviados. Ao fazer login no Android, toque em **Ativar avisos** e
+   aceite a permissão de notificações.
+4. Para distribuir uma atualização direta, incremente `versionCode` e
+   `versionName` em `android/app/build.gradle` e gere o APK assinado. Hospede-o
+   em um URL HTTPS de download e atualize `public/android-update.json` com os
+   mesmos valores de versão e esse URL. Publique o manifesto no Vercel; o app consulta
+   `https://toca-eta.vercel.app/android-update.json` ao iniciar. Se o domínio
+   Vercel for outro, configure `VITE_ANDROID_UPDATE_MANIFEST_URL` no ambiente
+   de build. Cada pessoa autoriza a instalação de apps pelo Toca e confirma a
+   atualização no instalador do Android. O Android não permite instalar
+   silenciosamente um APK novo em aparelhos comuns.
+
+O manifesto inicial tem versão `1` e link vazio, então não oferece atualização
+até que uma nova versão assinada seja publicada. O conteúdo web e o APK são
+atualizados por mecanismos diferentes: o service worker atualiza o site; no
+APK, o verificador baixa a nova versão e abre o instalador do sistema.
 
 ## Modelo Firestore
 
@@ -66,6 +116,8 @@ gratuito.
 - `houses/{houseId}/members/{uid}` — vínculo e papel `owner` ou `member`.
 - `users/{uid}/houses/{houseId}` — índice privado para listar as casas do
   próprio morador.
+- `users/{uid}/devices/{deviceId}` — token FCM do próprio usuário para receber
+  notificações Android.
 - `houses/{houseId}/items/{itemId}` — nome, categoria, status (`tem`, `pouco`,
   `acabou`), autor e timestamps.
 

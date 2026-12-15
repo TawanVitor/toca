@@ -18,6 +18,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/houses/$(houseId);
     }
 
+    function activityItemPath(houseId, itemId) {
+      return /databases/$(database)/documents/houses/$(houseId)/items/$(itemId);
+    }
+
     function isMember(houseId) {
       return signedIn() && exists(memberPath(houseId, request.auth.uid));
     }
@@ -62,6 +66,38 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
     }
 
+    function validActivityDocument(houseId) {
+      let itemPath = activityItemPath(
+        houseId,
+        request.resource.data.itemId
+      );
+      return request.resource.data.keys().hasOnly([
+          'itemId',
+          'itemName',
+          'status',
+          'actorUid',
+          'actorName',
+          'createdAt'
+        ])
+        && request.resource.data.itemId is string
+        && request.resource.data.itemName is string
+        && request.resource.data.itemName.size() > 0
+        && request.resource.data.itemName.size() <= 80
+        && request.resource.data.status in ['tem', 'pouco', 'acabou']
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.actorName is string
+        && request.resource.data.actorName.size() > 0
+        && request.resource.data.actorName.size() <= 80
+        && request.resource.data.createdAt == request.time
+        && exists(itemPath)
+        && existsAfter(itemPath)
+        && get(itemPath).data.status != request.resource.data.status
+        && getAfter(itemPath).data.name == request.resource.data.itemName
+        && getAfter(itemPath).data.status == request.resource.data.status
+        && getAfter(itemPath).data.updatedBy == request.auth.uid
+        && getAfter(itemPath).data.updatedAt == request.time;
+    }
+
     match /users/{uid}/houses/{houseId} {
       allow read: if signedIn() && request.auth.uid == uid;
 
@@ -91,6 +127,23 @@ service cloud.firestore {
         );
 
       allow update: if false;
+    }
+
+    match /users/{uid}/devices/{deviceId} {
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'token',
+          'platform',
+          'updatedAt'
+        ])
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 0
+        && request.resource.data.token.size() <= 4096
+        && request.resource.data.platform == 'android'
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
     match /houses/{houseId} {
@@ -179,6 +232,13 @@ service cloud.firestore {
             resource.data.createdBy == request.auth.uid
             || isHouseOwner(houseId)
           );
+      }
+
+      match /activity/{activityId} {
+        allow read: if isMember(houseId);
+        allow create: if isMember(houseId)
+          && validActivityDocument(houseId);
+        allow update, delete: if false;
       }
     }
   }
