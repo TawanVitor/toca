@@ -2,11 +2,17 @@ import { useState, type FormEvent } from 'react'
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  updateProfile,
 } from 'firebase/auth'
 import { auth } from './firebase-client'
 
-export default function AuthPanel() {
+type Props = {
+  onDisplayNameChange: (displayName: string) => void
+}
+
+export default function AuthPanel({ onDisplayNameChange }: Props) {
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in')
+  const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -23,7 +29,18 @@ export default function AuthPanel() {
     setErrorMessage('')
     try {
       if (mode === 'sign-up') {
-        await createUserWithEmailAndPassword(auth, email.trim(), password)
+        const name = displayName.trim()
+        if (!name) {
+          setErrorMessage('Informe o nome que será exibido aos moradores.')
+          return
+        }
+        const credential = await createUserWithEmailAndPassword(
+          auth,
+          email.trim(),
+          password,
+        )
+        await updateProfile(credential.user, { displayName: name })
+        onDisplayNameChange(name)
       } else {
         await signInWithEmailAndPassword(auth, email.trim(), password)
       }
@@ -56,6 +73,19 @@ export default function AuthPanel() {
       </p>
 
       <form className="auth-form" onSubmit={submit}>
+        {mode === 'sign-up' && (
+          <label>
+            Seu nome
+            <input
+              type="text"
+              autoComplete="name"
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              maxLength={50}
+              required
+            />
+          </label>
+        )}
         <label>
           E-mail
           <input

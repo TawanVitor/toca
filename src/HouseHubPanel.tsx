@@ -1,10 +1,9 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import CreateHousePanel from './CreateHousePanel'
 
 type Props = {
-  uid: string
-  onCopyUid: () => void
   onCreate: (name: string) => Promise<void>
+  onJoin: (code: string) => Promise<void>
   errorMessage: string
   notice: string
   onBack?: () => void
@@ -30,14 +29,33 @@ function MemberIcon() {
 }
 
 export default function HouseHubPanel({
-  uid,
-  onCopyUid,
   onCreate,
+  onJoin,
   errorMessage,
   notice,
   onBack,
 }: Props) {
   const [view, setView] = useState<HubView>('choices')
+  const [inviteCode, setInviteCode] = useState('')
+  const [joining, setJoining] = useState(false)
+  const [joinError, setJoinError] = useState('')
+
+  async function submitInviteCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setJoining(true)
+    setJoinError('')
+    try {
+      await onJoin(inviteCode)
+    } catch (error) {
+      setJoinError(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível entrar na casa. Confira o código e tente novamente.',
+      )
+    } finally {
+      setJoining(false)
+    }
+  }
 
   if (view === 'create') {
     return (
@@ -51,38 +69,79 @@ export default function HouseHubPanel({
   if (view === 'join') {
     return (
       <section className="form-panel" aria-labelledby="join-house-title">
+        <div className="panel-back-actions">
+          <button
+            className="hub-back-icon-button"
+            type="button"
+            onClick={() => setView('choices')}
+            aria-label="Voltar às opções"
+            title="Voltar às opções"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M12.5 4.5 7 10l5.5 5.5M7.5 10H17" />
+            </svg>
+          </button>
+          {onBack && (
+            <button
+              className="hub-back-icon-button"
+              type="button"
+              onClick={onBack}
+              aria-label="Voltar para minhas casas"
+              title="Voltar para minhas casas"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M12.5 4.5 7 10l5.5 5.5M7.5 10H17" />
+              </svg>
+            </button>
+          )}
+        </div>
         <p className="eyebrow">JÁ TEM UMA TOCA?</p>
         <h2 id="join-house-title">Entre numa casa existente</h2>
         <p className="form-description">
-          Peça ao responsável pela casa para adicionar você usando seu ID.
-          Depois disso, ela aparecerá automaticamente na sua lista.
+          Digite o código compartilhado pelo responsável para entrar na casa.
         </p>
-        <div className="join-id">
-          <code>{uid}</code>
-          <button className="text-button" type="button" onClick={onCopyUid}>
-            Copiar meu ID
+        <form className="auth-form" onSubmit={submitInviteCode}>
+          <label>
+            Código de convite
+            <input
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={inviteCode}
+              onChange={(event) => setInviteCode(event.target.value)}
+              required
+            />
+          </label>
+          {(joinError || errorMessage) && (
+            <p className="form-error" role="alert">{joinError || errorMessage}</p>
+          )}
+          <button className="primary-button" type="submit" disabled={joining}>
+            {joining ? 'Entrando...' : 'Entrar na casa'}
           </button>
-        </div>
-        {errorMessage && <p className="form-error" role="alert">{errorMessage}</p>}
+        </form>
         {notice && <p className="status-message" role="status">{notice}</p>}
-        <button
-          className="text-button hub-back-button"
-          type="button"
-          onClick={() => setView('choices')}
-        >
-          Voltar às opções
-        </button>
-        {onBack && (
-          <button className="text-button hub-back-button" type="button" onClick={onBack}>
-            Voltar para minhas casas
-          </button>
-        )}
       </section>
     )
   }
 
   return (
     <section className="form-panel house-hub" aria-labelledby="house-hub-title">
+      {onBack && (
+        <div className="panel-back-actions">
+          <button
+            className="hub-back-icon-button"
+            type="button"
+            onClick={onBack}
+            aria-label="Voltar para minhas casas"
+            title="Voltar para minhas casas"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M12.5 4.5 7 10l5.5 5.5M7.5 10H17" />
+            </svg>
+          </button>
+        </div>
+      )}
       <p className="eyebrow">SUA TOCA COMEÇA AQUI</p>
       <h2 id="house-hub-title">O que você quer fazer?</h2>
       <p className="form-description">
@@ -109,16 +168,11 @@ export default function HouseHubPanel({
           <span className="house-hub-icon"><MemberIcon /></span>
           <span className="house-hub-copy">
             <strong>Entrar numa casa que já existe</strong>
-            <small>Compartilhe seu ID com quem administra a casa.</small>
+            <small>Digite o código de convite do responsável.</small>
           </span>
           <span className="house-hub-chevron" aria-hidden="true">›</span>
         </button>
       </nav>
-      {onBack && (
-        <button className="text-button hub-back-button" type="button" onClick={onBack}>
-          Voltar para minhas casas
-        </button>
-      )}
     </section>
   )
 }

@@ -18,6 +18,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/houses/$(houseId);
     }
 
+    function houseInviteCodePath(codeHash) {
+      return /databases/$(database)/documents/houseInviteCodes/$(codeHash);
+    }
+
     function activityItemPath(houseId, itemId) {
       return /databases/$(database)/documents/houses/$(houseId)/items/$(itemId);
     }
@@ -38,11 +42,47 @@ service cloud.firestore {
         && getAfter(housePath(houseId)).data.createdBy == request.auth.uid;
     }
 
+    function validDisplayName(displayName) {
+      return displayName is string
+        && displayName.size() > 0
+        && displayName.size() <= 50;
+    }
+
+    function validHouseInvite(houseId, codeHash) {
+      return codeHash is string
+        && codeHash.matches('^[a-f0-9]{64}$')
+        && exists(houseInviteCodePath(codeHash))
+        && get(houseInviteCodePath(codeHash)).data.houseId == houseId;
+    }
+
     function validMemberDocument(uid) {
-      return request.resource.data.keys().hasOnly(['uid', 'role', 'joinedAt'])
+      return request.resource.data.keys().hasOnly([
+          'uid',
+          'role',
+          'displayName',
+          'joinedAt'
+        ])
         && request.resource.data.uid == uid
         && request.resource.data.role in ['owner', 'member']
+        && validDisplayName(request.resource.data.displayName)
         && request.resource.data.joinedAt == request.time;
+    }
+
+    function validHouseInviteDocument(houseId) {
+      let codePath = houseInviteCodePath(request.resource.data.codeHash);
+      return request.resource.data.keys().hasOnly([
+          'code',
+          'codeHash',
+          'updatedAt'
+        ])
+        && request.resource.data.code is string
+        && request.resource.data.code.matches('^[a-f0-9]{32}$')
+        && request.resource.data.codeHash is string
+        && request.resource.data.codeHash.matches('^[a-f0-9]{64}$')
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(codePath)
+        && getAfter(codePath).data.houseId == houseId
+        && getAfter(codePath).data.ownerUid == request.auth.uid;
     }
 
     function validItemDocument() {
@@ -105,6 +145,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'houseId',
           'role',
+          'inviteHash',
           'joinedAt'
         ])
         && request.resource.data.houseId == houseId
@@ -115,8 +156,13 @@ service cloud.firestore {
         && getAfter(memberPath(houseId, uid)).data.role
           == request.resource.data.role
         && (
-          request.auth.uid == uid
-          || isHouseOwner(houseId)
+          (request.auth.uid == uid
+            && request.resource.data.role == 'owner'
+            && isCreatingHouseOwner(houseId, uid))
+          || (request.auth.uid == uid
+            && request.resource.data.role == 'member'
+            && request.resource.data.keys().hasAll(['inviteHash'])
+            && validHouseInvite(houseId, request.resource.data.inviteHash))
         );
 
       allow delete: if signedIn()
@@ -144,6 +190,26 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
 
       allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /houseInviteCodes/{codeHash} {
+      allow get: if signedIn();
+      allow list: if false;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'houseId',
+          'ownerUid',
+          'createdAt'
+        ])
+        && request.resource.data.houseId is string
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && isHouseOwner(request.resource.data.houseId);
+
+      allow update: if false;
+
+      allow delete: if isHouseOwner(resource.data.houseId);
     }
 
     match /houses/{houseId} {
@@ -186,17 +252,31 @@ service cloud.firestore {
           && getAfter(userHousePath(uid, houseId)).data.role
             == request.resource.data.role
           && (
-            (isHouseOwner(houseId)
-              && request.resource.data.role == 'member')
+            (signedIn()
+              && uid == request.auth.uid
+              && request.resource.data.role == 'member'
+              && validHouseInvite(
+                houseId,
+                getAfter(userHousePath(uid, houseId)).data.inviteHash
+              ))
             || (isCreatingHouseOwner(houseId, uid)
               && request.resource.data.role == 'owner')
           );
 
-        allow update: if isHouseOwner(houseId)
-          && uid != request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['role'])
-          && request.resource.data.role == 'member';
+        allow update: if (
+            isHouseOwner(houseId)
+            && uid != request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['role'])
+            && request.resource.data.role == 'member'
+          )
+          || (
+            signedIn()
+            && uid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['displayName'])
+            && validDisplayName(request.resource.data.displayName)
+          );
 
         allow delete: if !existsAfter(userHousePath(uid, houseId))
           && (
@@ -206,6 +286,19 @@ service cloud.firestore {
               && resource.data.role == 'member')
           );
 
+      }
+
+      match /invite/{inviteId} {
+        allow get: if inviteId == 'current' && isHouseOwner(houseId);
+        allow list: if false;
+
+        allow create, update: if inviteId == 'current'
+          && isHouseOwner(houseId)
+          && validHouseInviteDocument(houseId);
+
+        allow delete: if inviteId == 'current'
+          && isHouseOwner(houseId)
+          && !existsAfter(houseInviteCodePath(resource.data.codeHash));
       }
 
       match /items/{itemId} {

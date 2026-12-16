@@ -32,14 +32,24 @@ export default function CreateHousePanel({ onCreate, onCancel }: Props) {
 
   return (
     <section className="form-panel" aria-labelledby="create-house-title">
+      <div className="panel-back-actions">
+        <button
+          className="hub-back-icon-button"
+          type="button"
+          onClick={onCancel}
+          aria-label="Voltar às opções"
+          title="Voltar às opções"
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M12.5 4.5 7 10l5.5 5.5M7.5 10H17" />
+          </svg>
+        </button>
+      </div>
       <p className="eyebrow">PRIMEIRO, O LAR</p>
       <h2 id="create-house-title">Crie sua casa</h2>
       <p className="form-description">
         Sua conta será a responsável por convidar os outros moradores.
       </p>
-      <button className="text-button hub-back-button" type="button" onClick={onCancel}>
-        Voltar às opções
-      </button>
       <form className="auth-form" onSubmit={submit}>
         <label>
           Nome da casa

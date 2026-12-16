@@ -113,7 +113,12 @@ APK, o verificador baixa a nova versão e abre o instalador do sistema.
 ## Modelo Firestore
 
 - `houses/{houseId}` — nome da casa e metadados de criação.
-- `houses/{houseId}/members/{uid}` — vínculo e papel `owner` ou `member`.
+- `houses/{houseId}/members/{uid}` — vínculo, papel `owner` ou `member` e nome
+  de exibição escolhido pelo morador.
+- `houses/{houseId}/invite/current` — código de convite legível somente pelo
+  responsável da casa.
+- `houseInviteCodes/{codeHash}` — índice não listável que valida códigos de
+  convite; o código original não é armazenado nesse índice.
 - `users/{uid}/houses/{houseId}` — índice privado para listar as casas do
   próprio morador.
 - `users/{uid}/devices/{deviceId}` — token FCM do próprio usuário para receber
@@ -121,9 +126,11 @@ APK, o verificador baixa a nova versão e abre o instalador do sistema.
 - `houses/{houseId}/items/{itemId}` — nome, categoria, status (`tem`, `pouco`,
   `acabou`), autor e timestamps.
 
-Cada casa é o limite de acesso: somente membros leem seus dados. Moradores podem
-alterar o status e marcar itens como comprados; o criador da casa pode gerenciar
-os vínculos dos demais moradores. A regra exige timestamps do servidor e
+Cada casa é o limite de acesso: somente membros leem seus dados. O responsável
+gera e compartilha um código de convite; uma conta autenticada com código válido
+pode entrar imediatamente. O código pode ser rotacionado, invalidando o
+anterior. Moradores podem alterar o status e marcar itens como comprados; o
+responsável pode remover moradores. A regra exige timestamps do servidor e
 identifica quem fez cada alteração.
 
 ## Verificações
@@ -137,13 +144,9 @@ npm run test:rules
 ## Próximo teste
 
 O Firebase Auth por e-mail/senha e o domínio Vercel já estão configurados. No
-site publicado, recarregue a página e crie sua conta ou entre com uma conta
-existente; depois, crie uma casa para validar as gravações no Firestore. Se
-aparecer um erro, copie somente o código/mensagem — nunca compartilhe senha ou
-o arquivo `.env`.
-
-O app tem cadastro/login, criação de casas, adição de moradores pelo UID
-Firebase, lista sincronizada e atualização de status. Depois do cadastro, o hub
-permite criar uma casa ou escolher a opção de entrar em uma casa existente.
-Nesse caso, a pessoa compartilha o UID da conta; o responsável adiciona esse UID
-na seção **Moradores**, e a casa aparece automaticamente na lista dela.
+site publicado, crie uma conta com seu nome ou entre com uma conta existente e
+complete o nome caso seja solicitado. O responsável cria uma casa e gera um
+código na seção **Moradores**; outra conta pode usar esse código no hub para
+entrar imediatamente. Confirme que o nome escolhido aparece na lista de
+moradores. Se aparecer um erro, copie somente o código/mensagem — nunca
+compartilhe senha, código de convite ou o arquivo `.env`.

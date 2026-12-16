@@ -80,6 +80,34 @@ test('blocks a non-member from reading a household item', async () => {
   await assertFails(getDoc(doc(database, 'houses/home/items/cafe')))
 })
 
+test('allows a member to create an item but blocks an outsider', async () => {
+  const memberDatabase = environment.authenticatedContext('resident').firestore()
+  await assertSucceeds(
+    setDoc(doc(memberDatabase, 'houses/home/items/leite'), {
+      name: 'Leite',
+      category: 'Mercearia',
+      status: 'tem',
+      createdBy: 'resident',
+      updatedBy: 'resident',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  )
+
+  const outsiderDatabase = environment.authenticatedContext('outsider').firestore()
+  await assertFails(
+    setDoc(doc(outsiderDatabase, 'houses/home/items/farinha'), {
+      name: 'Farinha',
+      category: 'Mercearia',
+      status: 'tem',
+      createdBy: 'outsider',
+      updatedBy: 'outsider',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  )
+})
+
 test('allows a user to query only their own household index', async () => {
   const database = environment.authenticatedContext('resident').firestore()
   const ownHouses = collection(database, 'users/resident/houses')
@@ -184,39 +212,147 @@ test('rejects invalid statuses and attempts to attribute changes to another memb
   )
 })
 
-test('allows the owner to add a member but not a regular member', async () => {
+test('allows a user to join with a valid house invitation and display name', async () => {
   const ownerDatabase = environment.authenticatedContext('owner').firestore()
-  const memberBatch = writeBatch(ownerDatabase)
-  memberBatch.set(doc(ownerDatabase, 'houses/home/members/new-resident'), {
+  const inviteHash = 'a'.repeat(64)
+  await assertSucceeds(
+    setDoc(doc(ownerDatabase, `houseInviteCodes/${inviteHash}`), {
+      houseId: 'home',
+      ownerUid: 'owner',
+      createdAt: serverTimestamp(),
+    }),
+  )
+
+  const residentDatabase = environment.authenticatedContext('new-resident').firestore()
+  const join = writeBatch(residentDatabase)
+  join.set(doc(residentDatabase, 'houses/home/members/new-resident'), {
     uid: 'new-resident',
     role: 'member',
+    displayName: 'Ana',
     joinedAt: serverTimestamp(),
   })
-  memberBatch.set(doc(ownerDatabase, 'users/new-resident/houses/home'), {
+  join.set(doc(residentDatabase, 'users/new-resident/houses/home'), {
+    houseId: 'home',
+    role: 'member',
+    inviteHash,
+    joinedAt: serverTimestamp(),
+  })
+  await assertSucceeds(join.commit())
+
+  const member = await assertSucceeds(
+    getDoc(doc(residentDatabase, 'houses/home/members/new-resident')),
+  )
+  assert.equal(member.data().displayName, 'Ana')
+})
+
+test('rejects joining without a valid invite and prevents access to stored invite codes', async () => {
+  const ownerDatabase = environment.authenticatedContext('owner').firestore()
+  await assertSucceeds(
+    setDoc(doc(ownerDatabase, 'houseInviteCodes', 'a'.repeat(64)), {
+      houseId: 'home',
+      ownerUid: 'owner',
+      createdAt: serverTimestamp(),
+    }),
+  )
+  await assertSucceeds(
+    setDoc(doc(ownerDatabase, 'houses/home/invite/current'), {
+      code: 'b'.repeat(32),
+      codeHash: 'a'.repeat(64),
+      updatedAt: serverTimestamp(),
+    }),
+  )
+
+  const residentDatabase = environment.authenticatedContext('resident').firestore()
+  await assertFails(
+    getDoc(doc(residentDatabase, 'houses/home/invite/current')),
+  )
+
+  const directAdd = writeBatch(ownerDatabase)
+  directAdd.set(doc(ownerDatabase, 'houses/home/members/direct-add'), {
+    uid: 'direct-add',
+    role: 'member',
+    displayName: 'Sem convite',
+    joinedAt: serverTimestamp(),
+  })
+  directAdd.set(doc(ownerDatabase, 'users/direct-add/houses/home'), {
     houseId: 'home',
     role: 'member',
     joinedAt: serverTimestamp(),
   })
+  await assertFails(directAdd.commit())
+
+  const invalidJoin = writeBatch(residentDatabase)
+  invalidJoin.set(doc(residentDatabase, 'houses/home/members/outsider'), {
+    uid: 'outsider',
+    role: 'member',
+    displayName: 'Pessoa',
+    joinedAt: serverTimestamp(),
+  })
+  invalidJoin.set(doc(residentDatabase, 'users/outsider/houses/home'), {
+    houseId: 'home',
+    role: 'member',
+    inviteHash: 'c'.repeat(64),
+    joinedAt: serverTimestamp(),
+  })
+  await assertFails(invalidJoin.commit())
+})
+
+test('allows members to update only their own display name', async () => {
+  const residentDatabase = environment.authenticatedContext('resident').firestore()
   await assertSucceeds(
-    memberBatch.commit(),
+    updateDoc(doc(residentDatabase, 'houses/home/members/resident'), {
+      displayName: 'João',
+    }),
+  )
+  await assertFails(
+    updateDoc(doc(residentDatabase, 'houses/home/members/owner'), {
+      displayName: 'Outro nome',
+    }),
+  )
+})
+
+test('allows the owner to rotate the invite and invalidates the previous code', async () => {
+  const ownerDatabase = environment.authenticatedContext('owner').firestore()
+  const previousHash = 'a'.repeat(64)
+  const nextHash = 'b'.repeat(64)
+  await assertSucceeds(
+    setDoc(doc(ownerDatabase, 'houseInviteCodes', previousHash), {
+      houseId: 'home',
+      ownerUid: 'owner',
+      createdAt: serverTimestamp(),
+    }),
+  )
+  await assertSucceeds(
+    setDoc(doc(ownerDatabase, 'houses/home/invite/current'), {
+      code: 'c'.repeat(32),
+      codeHash: previousHash,
+      updatedAt: serverTimestamp(),
+    }),
   )
 
+  const rotation = writeBatch(ownerDatabase)
+  rotation.delete(doc(ownerDatabase, 'houseInviteCodes', previousHash))
+  rotation.set(doc(ownerDatabase, 'houseInviteCodes', nextHash), {
+    houseId: 'home',
+    ownerUid: 'owner',
+    createdAt: serverTimestamp(),
+  })
+  rotation.update(doc(ownerDatabase, 'houses/home/invite/current'), {
+    code: 'd'.repeat(32),
+    codeHash: nextHash,
+    updatedAt: serverTimestamp(),
+  })
+  await assertSucceeds(rotation.commit())
+
   const residentDatabase = environment.authenticatedContext('resident').firestore()
-  const outsiderBatch = writeBatch(residentDatabase)
-  outsiderBatch.set(doc(residentDatabase, 'houses/home/members/another-resident'), {
-      uid: 'another-resident',
-      role: 'member',
-      joinedAt: serverTimestamp(),
-    })
-  outsiderBatch.set(
-    doc(residentDatabase, 'users/another-resident/houses/home'),
-    {
-      houseId: 'home',
-      role: 'member',
-      joinedAt: serverTimestamp(),
-    },
+  const oldInvite = await assertSucceeds(
+    getDoc(doc(residentDatabase, 'houseInviteCodes', previousHash)),
   )
-  await assertFails(outsiderBatch.commit())
+  assert.equal(oldInvite.exists(), false)
+  const newInvite = await assertSucceeds(
+    getDoc(doc(residentDatabase, 'houseInviteCodes', nextHash)),
+  )
+  assert.equal(newInvite.data().houseId, 'home')
 })
 
 test('requires owner member removal to delete both membership records', async () => {
@@ -247,6 +383,7 @@ test('creates a household and its owner membership atomically', async () => {
   batch.set(doc(database, 'houses/new-home/members/new-owner'), {
     uid: 'new-owner',
     role: 'owner',
+    displayName: 'Responsável',
     joinedAt: serverTimestamp(),
   })
   batch.set(doc(database, 'users/new-owner/houses/new-home'), {

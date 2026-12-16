@@ -5,13 +5,20 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import type { PluginListenerHandle } from '@capacitor/core'
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth'
+import {
+  onAuthStateChanged,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth'
 import './App.css'
 import { ActivityBell } from './ActivityBell'
 import AuthPanel from './AuthPanel'
 import HouseHubPanel from './HouseHubPanel'
+import ProfileNamePanel from './ProfileNamePanel'
 import {
   checkAndroidUpdate,
   installAndroidUpdate,
@@ -26,11 +33,14 @@ import {
 } from './android-push'
 import {
   addHouseItem,
-  addHouseMember,
+  createHouseInvite,
   createHouse,
+  joinHouseWithInvite,
   removeHouseMember,
   setHouseItemStatus,
+  syncHouseMemberDisplayNames,
   watchHouseItems,
+  watchHouseInvite,
   watchHouseMembers,
   watchHouseMemberships,
   type HouseholdMember,
@@ -48,6 +58,25 @@ const filters: { id: Filter; label: string }[] = [
   { id: 'acabou', label: 'Acabou' },
   { id: 'pouco', label: 'Pouco' },
   { id: 'tem', label: 'Em casa' },
+]
+
+const footerQuotes = [
+  {
+    text: 'Se mais pessoas valorizassem o lar acima do ouro, este mundo seria um lugar mais feliz.',
+    author: 'Thorin Escudo de Carvalho',
+  },
+  {
+    text: 'Um lar bem cuidado começa pelas pequenas coisas.',
+    author: 'Equipe Toca',
+  },
+  {
+    text: 'O lar se fortalece quando o cuidado é compartilhado.',
+    author: 'Equipe Toca',
+  },
+  {
+    text: 'A rotina fica mais leve quando cada pessoa ajuda um pouco.',
+    author: 'Equipe Toca',
+  },
 ]
 
 function CheckIcon() {
@@ -80,6 +109,152 @@ function ThemeIcon({ theme }: { theme: Theme }) {
   )
 }
 
+type SelectOption = {
+  value: string
+  label: string
+}
+
+const itemCategories = ['Mercearia', 'Limpeza', 'Higiene']
+const itemCategoryOptions = itemCategories.map((category) => ({
+  value: category,
+  label: category,
+}))
+
+function RoundedSelect({
+  id,
+  label,
+  value,
+  options,
+  onChange,
+  rootClassName,
+  triggerClassName,
+  placement,
+}: {
+  id: string
+  label: string
+  value: string
+  options: SelectOption[]
+  onChange: (value: string) => void
+  rootClassName: string
+  triggerClassName: string
+  placement: 'above' | 'below'
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (open) optionRefs.current[selectedIndex]?.focus()
+  }, [open, selectedIndex])
+
+  function chooseOption(optionValue: string) {
+    onChange(optionValue)
+    setOpen(false)
+    triggerRef.current?.focus()
+  }
+
+  function handleOptionKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let nextIndex: number | undefined
+    if (event.key === 'ArrowDown') nextIndex = (index + 1) % options.length
+    if (event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + options.length) % options.length
+    }
+    if (event.key === 'Home') nextIndex = 0
+    if (event.key === 'End') nextIndex = options.length - 1
+    if (nextIndex !== undefined) {
+      event.preventDefault()
+      optionRefs.current[nextIndex]?.focus()
+    }
+  }
+
+  return (
+    <div className={`rounded-select ${rootClassName}`} ref={rootRef}>
+      <button
+        ref={triggerRef}
+        id={id}
+        className={`rounded-select__trigger ${triggerClassName}`}
+        type="button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? `${id}-menu` : undefined}
+        disabled={options.length === 0}
+        onClick={() => setOpen((isOpen) => !isOpen)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            setOpen(true)
+          }
+        }}
+      >
+        <span className="rounded-select__value">
+          {options.find((option) => option.value === value)?.label ?? value}
+        </span>
+        <svg className="rounded-select__chevron" viewBox="0 0 12 12" aria-hidden="true">
+          <path d="m3 4.5 3 3 3-3" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          id={`${id}-menu`}
+          className={`rounded-select__menu rounded-select__menu--${placement}`}
+          role="menu"
+          aria-label={label}
+        >
+          {options.map((option, index) => (
+            <button
+              key={option.value}
+              ref={(element) => {
+                optionRefs.current[index] = element
+              }}
+              type="button"
+              className="rounded-select__option"
+              role="menuitemradio"
+              aria-checked={option.value === value}
+              onClick={() => chooseOption(option.value)}
+              onKeyDown={(event) => handleOptionKeyDown(event, index)}
+            >
+              <span>{option.label}</span>
+              {option.value === value && (
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m3.5 8 3 3 6-6" />
+                </svg>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function getInitialTheme(): Theme {
   const savedTheme = localStorage.getItem('toca:theme')
   if (savedTheme === 'light' || savedTheme === 'dark') return savedTheme
@@ -97,6 +272,7 @@ function isItemStatus(value: string): value is ItemStatus {
 function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
   const [user, setUser] = useState<User | null>(null)
+  const [displayName, setDisplayName] = useState('')
   const [authLoading, setAuthLoading] = useState(Boolean(auth))
   const [authError, setAuthError] = useState('')
   const [houses, setHouses] = useState<HouseMembership[]>([])
@@ -124,13 +300,23 @@ function App() {
   const [filter, setFilter] = useState<Filter>('todos')
   const [newItemName, setNewItemName] = useState('')
   const [newItemCategory, setNewItemCategory] = useState('Mercearia')
-  const [newMemberUid, setNewMemberUid] = useState('')
+  const [houseInviteCode, setHouseInviteCode] = useState<string | null>(null)
+  const [inviteLoading, setInviteLoading] = useState(false)
+  const [inviteError, setInviteError] = useState('')
   const [showHouseHub, setShowHouseHub] = useState(false)
+  const [footerQuoteIndex, setFooterQuoteIndex] = useState(0)
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('toca:theme', theme)
   }, [theme])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setFooterQuoteIndex((index) => (index + 1) % footerQuotes.length)
+    }, 10_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     if (!isAndroidApp()) return
@@ -176,6 +362,7 @@ function App() {
       auth,
       (authenticatedUser) => {
         setUser(authenticatedUser)
+        setDisplayName(authenticatedUser?.displayName?.trim() ?? '')
         setPushEnabled(false)
         setAuthError('')
         setShowHouseHub(false)
@@ -191,6 +378,8 @@ function App() {
         setMembers([])
         setMembersLoading(false)
         setMembersError('')
+        setHouseInviteCode(null)
+        setInviteError('')
         setAuthLoading(false)
       },
       (error) => {
@@ -199,6 +388,18 @@ function App() {
       },
     )
   }, [])
+
+  useEffect(() => {
+    if (!user || !displayName || !db) return
+
+    let active = true
+    void syncHouseMemberDisplayNames(user.uid, displayName).catch((error: unknown) => {
+      if (active) setActionError(errorText(error))
+    })
+    return () => {
+      active = false
+    }
+  }, [user, displayName])
 
   useEffect(() => {
     if (!user || !isAndroidApp()) return
@@ -218,7 +419,7 @@ function App() {
   }, [user])
 
   useEffect(() => {
-    if (!user || !db) return
+    if (!user || !displayName || !db) return
     return watchHouseMemberships(
       user,
       (nextHouses) => {
@@ -236,6 +437,8 @@ function App() {
           setSelectedHouseId(nextSelectedHouseId)
           setItems([])
           setMembers([])
+          setHouseInviteCode(null)
+          setInviteError('')
           setItemsLoading(Boolean(nextSelectedHouseId))
           setMembersLoading(Boolean(nextSelectedHouseId))
           setItemsError('')
@@ -248,7 +451,7 @@ function App() {
         setHousesLoading(false)
       },
     )
-  }, [user])
+  }, [user, displayName])
 
   useEffect(() => {
     if (!user || !selectedHouseId || !db) return
@@ -301,6 +504,21 @@ function App() {
   }, [selectedHouseId, user])
 
   const selectedHouse = houses.find((house) => house.id === selectedHouseId)
+
+  useEffect(() => {
+    if (!selectedHouseId || selectedHouse?.role !== 'owner' || !db) {
+      return
+    }
+    return watchHouseInvite(
+      selectedHouseId,
+      (invite) => {
+        setHouseInviteCode(invite?.code ?? null)
+        setInviteError('')
+      },
+      (error) => setInviteError(error.message),
+    )
+  }, [selectedHouseId, selectedHouse?.role])
+
   const needsShopping = items.filter((item) => item.status !== 'tem')
   const visibleItems = useMemo(
     () => items.filter((item) => filter === 'todos' || item.status === filter),
@@ -369,8 +587,46 @@ function App() {
 
   async function handleCreateHouse(name: string) {
     if (!user) throw new Error('Entre na sua conta antes de criar uma casa.')
-    await createHouse(name, user)
+    await createHouse(name, user, displayName)
     setShowHouseHub(false)
+  }
+
+  async function handleSaveDisplayName(name: string) {
+    if (!user) throw new Error('Entre na sua conta antes de salvar seu nome.')
+    await updateProfile(user, { displayName: name })
+    setDisplayName(name)
+  }
+
+  async function handleJoinHouse(code: string) {
+    if (!user) throw new Error('Entre na sua conta antes de entrar em uma casa.')
+    const houseId = await joinHouseWithInvite(code, user, displayName)
+    selectedHouseIdRef.current = houseId
+    setSelectedHouseId(houseId)
+    setItems([])
+    setMembers([])
+    setHouseInviteCode(null)
+    setInviteError('')
+    setItemsLoading(true)
+    setMembersLoading(true)
+    setItemsError('')
+    setMembersError('')
+    setShowHouseHub(false)
+    setNotice('Você entrou na casa.')
+  }
+
+  async function handleCreateHouseInvite() {
+    if (!user || !selectedHouseId) return
+    setInviteLoading(true)
+    setInviteError('')
+    try {
+      const code = await createHouseInvite(selectedHouseId, user.uid)
+      setHouseInviteCode(code)
+      setNotice('Código criado. Compartilhe-o somente com quem deve entrar.')
+    } catch (error) {
+      setInviteError(errorText(error))
+    } finally {
+      setInviteLoading(false)
+    }
   }
 
   async function handleAddItem(event: FormEvent<HTMLFormElement>) {
@@ -404,24 +660,8 @@ function App() {
         itemId,
         status,
         user.uid,
-        user.displayName || user.email || 'Morador',
+        displayName || user.email || 'Morador',
       )
-    } catch (error) {
-      setActionError(errorText(error))
-    }
-  }
-
-  async function handleAddMember(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const uid = newMemberUid.trim()
-    if (!uid || !selectedHouseId) return
-
-    setActionError('')
-    setNotice('')
-    try {
-      await addHouseMember(selectedHouseId, uid)
-      setNewMemberUid('')
-      setNotice('Morador adicionado. A casa já deve aparecer na conta dele.')
     } catch (error) {
       setActionError(errorText(error))
     }
@@ -445,15 +685,14 @@ function App() {
     }
   }
 
-  async function copyMyUid() {
-    if (!user) return
-    setActionError('')
-    setNotice('')
+  async function copyHouseInvite() {
+    if (!houseInviteCode) return
+    setInviteError('')
     try {
-      await navigator.clipboard.writeText(user.uid)
-      setNotice('Seu ID foi copiado.')
+      await navigator.clipboard.writeText(houseInviteCode)
+      setNotice('Código de convite copiado.')
     } catch (error) {
-      setActionError(errorText(error))
+      setInviteError(errorText(error))
     }
   }
 
@@ -491,14 +730,23 @@ function App() {
         </div>
         <div className="header-actions">
           {user && houses.length > 0 && (
-            <select
-              className="house-switcher"
+            <RoundedSelect
+              id="house-switcher"
+              label="Selecionar casa"
+              rootClassName="house-picker"
+              triggerClassName="house-switcher"
+              placement="below"
               value={selectedHouseId}
-              onChange={(event) => {
-                const nextHouseId = event.target.value
+              options={houses.map((house) => ({
+                value: house.id,
+                label: house.name,
+              }))}
+              onChange={(nextHouseId) => {
                 setShowHouseHub(false)
                 selectedHouseIdRef.current = nextHouseId
                 setSelectedHouseId(nextHouseId)
+                setHouseInviteCode(null)
+                setInviteError('')
                 setItems([])
                 setMembers([])
                 setItemsLoading(true)
@@ -506,12 +754,7 @@ function App() {
                 setItemsError('')
                 setMembersError('')
               }}
-              aria-label="Selecionar casa"
-            >
-              {houses.map((house) => (
-                <option key={house.id} value={house.id}>{house.name}</option>
-              ))}
-            </select>
+            />
           )}
           {user && selectedHouseId && (
             <ActivityBell
@@ -586,7 +829,9 @@ function App() {
       ) : authError ? (
         <p className="form-error" role="alert">{authError}</p>
       ) : !user ? (
-        <AuthPanel />
+        <AuthPanel onDisplayNameChange={setDisplayName} />
+      ) : !displayName ? (
+        <ProfileNamePanel onSave={handleSaveDisplayName} />
       ) : housesLoading ? (
         <p className="loading-message">Carregando suas casas...</p>
       ) : housesError ? (
@@ -595,9 +840,8 @@ function App() {
         </p>
       ) : houses.length === 0 || showHouseHub ? (
         <HouseHubPanel
-          uid={user.uid}
-          onCopyUid={() => void copyMyUid()}
           onCreate={handleCreateHouse}
+          onJoin={handleJoinHouse}
           errorMessage={actionError}
           notice={notice}
           onBack={houses.length > 0 ? () => setShowHouseHub(false) : undefined}
@@ -672,43 +916,55 @@ function App() {
                     <p className="form-error" role="alert">{membersError}</p>
                   ) : (
                     <>
-                      <p className="member-help">
-                        Seu ID para compartilhar: <code>{user.uid}</code>
-                      </p>
-                      <button
-                        className="text-button"
-                        type="button"
-                        onClick={() => void copyMyUid()}
-                      >
-                        Copiar meu ID
-                      </button>
                       {selectedHouse.role === 'owner' && (
-                        <form className="member-form" onSubmit={handleAddMember}>
-                          <label htmlFor="member-uid">
-                            Adicionar morador pelo ID da conta
-                          </label>
-                          <div>
-                            <input
-                              id="member-uid"
-                              value={newMemberUid}
-                              onChange={(event) => setNewMemberUid(event.target.value)}
-                              placeholder="Cole o ID Firebase do morador"
-                              required
-                            />
-                            <button className="text-button" type="submit">
-                              Adicionar
-                            </button>
-                          </div>
-                          <small>
-                            A outra pessoa precisa criar a conta e enviar o ID dela.
-                          </small>
-                        </form>
+                        <div className="member-form invite-form">
+                          <span className="invite-label">Código para convidar moradores</span>
+                          <p className="member-help">
+                            Compartilhe este código com quem deve entrar na casa.
+                          </p>
+                          {houseInviteCode ? (
+                            <div className="invite-code-row">
+                              <code>{houseInviteCode}</code>
+                              <button
+                                className="text-button"
+                                type="button"
+                                onClick={() => void copyHouseInvite()}
+                              >
+                                Copiar
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="member-help">
+                              Gere um código para permitir a entrada de moradores.
+                            </p>
+                          )}
+                          {inviteError && (
+                            <p className="form-error" role="alert">{inviteError}</p>
+                          )}
+                          <button
+                            className="text-button invite-generate-button"
+                            type="button"
+                            onClick={() => void handleCreateHouseInvite()}
+                            disabled={inviteLoading}
+                          >
+                            {inviteLoading
+                              ? 'Gerando...'
+                              : houseInviteCode
+                                ? 'Gerar novo código'
+                                : 'Gerar código'}
+                          </button>
+                          {houseInviteCode && (
+                            <small>Gerar outro código invalida o atual.</small>
+                          )}
+                        </div>
                       )}
                       <ul className="member-list">
                         {members.map((member) => (
                           <li key={member.uid}>
                             <span>
-                              {member.uid === user.uid ? 'Você' : member.uid}
+                              {member.uid === user.uid
+                                ? displayName
+                                : member.displayName || 'Morador'}
                               <small>{member.role === 'owner' ? 'Responsável' : 'Morador'}</small>
                             </span>
                             {selectedHouse.role === 'owner'
@@ -822,28 +1078,28 @@ function App() {
                     <label className="sr-only" htmlFor="new-item">
                       Adicionar item
                     </label>
-                    <label className="sr-only" htmlFor="new-item-category">
-                      Categoria do item
-                    </label>
-                    <select
+                    <RoundedSelect
                       id="new-item-category"
-                      className="category-select"
+                      label="Categoria do item"
+                      rootClassName="category-picker"
+                      triggerClassName="category-select"
+                      placement="above"
                       value={newItemCategory}
-                      onChange={(event) => setNewItemCategory(event.target.value)}
-                    >
-                      <option>Mercearia</option>
-                      <option>Limpeza</option>
-                      <option>Higiene</option>
-                    </select>
+                      options={itemCategoryOptions}
+                      onChange={setNewItemCategory}
+                    />
                     <input
                       id="new-item"
                       value={newItemName}
                       onChange={(event) => setNewItemName(event.target.value)}
                       placeholder="Novo item (ex: amaciante)"
                       maxLength={80}
+                      required
                     />
                     <button type="submit" aria-label="Adicionar item">
-                      <span aria-hidden="true">+</span>
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M8 3v10M3 8h10" />
+                      </svg>
                     </button>
                   </form>
                 </section>
@@ -861,8 +1117,15 @@ function App() {
         <p className="loading-message">Selecionando uma casa...</p>
       )}
 
-      <footer className="footer-note">
-        <span>Um lar bem cuidado começa pelas pequenas coisas.</span>
+      <footer className="footer-note" aria-label="Frase para inspirar">
+        <div key={footerQuoteIndex} className="footer-quote">
+          <span className="footer-quote__text">
+            “{footerQuotes[footerQuoteIndex].text}”
+          </span>
+          <cite className="footer-quote__author">
+            — {footerQuotes[footerQuoteIndex].author}
+          </cite>
+        </div>
       </footer>
     </main>
   )

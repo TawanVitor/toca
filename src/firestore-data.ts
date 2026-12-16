@@ -4,9 +4,11 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
   type Firestore,
   type Unsubscribe,
@@ -34,7 +36,13 @@ export type HouseMembership = {
 
 export type HouseholdMember = {
   uid: string
+  displayName: string
   role: MemberRole
+}
+
+export type HouseInvite = {
+  code: string
+  codeHash: string
 }
 
 type ValueListener<T> = (value: T) => void
@@ -47,10 +55,10 @@ function getDatabase(): Firestore {
   return db
 }
 
-async function deviceTokenId(token: string): Promise<string> {
+async function sha256Id(value: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(token),
+    new TextEncoder().encode(value),
   )
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, '0'),
@@ -61,7 +69,7 @@ export async function saveAndroidDeviceToken(
   uid: string,
   token: string,
 ): Promise<void> {
-  const id = await deviceTokenId(token)
+  const id = await sha256Id(token)
   await setDoc(doc(getDatabase(), 'users', uid, 'devices', id), {
     token,
     platform: 'android',
@@ -73,7 +81,7 @@ export async function deleteAndroidDeviceToken(
   uid: string,
   token: string,
 ): Promise<void> {
-  const id = await deviceTokenId(token)
+  const id = await sha256Id(token)
   await deleteDoc(doc(getDatabase(), 'users', uid, 'devices', id))
 }
 
@@ -85,10 +93,16 @@ function isMemberRole(value: unknown): value is MemberRole {
   return value === 'owner' || value === 'member'
 }
 
-export async function createHouse(name: string, user: User): Promise<void> {
+export async function createHouse(
+  name: string,
+  user: User,
+  displayName: string,
+): Promise<void> {
   const database = getDatabase()
   const houseRef = doc(collection(database, 'houses'))
   const batch = writeBatch(database)
+  const memberName = displayName.trim()
+  if (!memberName) throw new Error('Informe seu nome antes de criar a casa.')
 
   batch.set(houseRef, {
     name: name.trim(),
@@ -99,6 +113,7 @@ export async function createHouse(name: string, user: User): Promise<void> {
   batch.set(doc(houseRef, 'members', user.uid), {
     uid: user.uid,
     role: 'owner',
+    displayName: memberName,
     joinedAt: serverTimestamp(),
   })
   batch.set(doc(database, 'users', user.uid, 'houses', houseRef.id), {
@@ -169,7 +184,12 @@ export function watchHouseMembers(
           if (!isMemberRole(role)) {
             throw new Error(`Papel de morador inválido para ${member.id}.`)
           }
-          return { uid: member.id, role }
+          const displayName = member.data().displayName
+          return {
+            uid: member.id,
+            displayName: typeof displayName === 'string' ? displayName : '',
+            role,
+          }
         })
         onValue(members)
       } catch (error) {
@@ -177,6 +197,130 @@ export function watchHouseMembers(
       }
     },
     onError,
+  )
+}
+
+export function watchHouseInvite(
+  houseId: string,
+  onValue: ValueListener<HouseInvite | null>,
+  onError: ErrorListener,
+): Unsubscribe {
+  return onSnapshot(
+    doc(getDatabase(), 'houses', houseId, 'invite', 'current'),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onValue(null)
+        return
+      }
+
+      const data = snapshot.data()
+      if (typeof data.code !== 'string' || typeof data.codeHash !== 'string') {
+        onError(new Error('O convite desta casa está inválido.'))
+        return
+      }
+      onValue({ code: data.code, codeHash: data.codeHash })
+    },
+    onError,
+  )
+}
+
+function generateInviteCode(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+}
+
+export async function createHouseInvite(
+  houseId: string,
+  ownerUid: string,
+): Promise<string> {
+  const database = getDatabase()
+  const inviteRef = doc(database, 'houses', houseId, 'invite', 'current')
+  const currentInvite = await getDoc(inviteRef)
+  const code = generateInviteCode()
+  const codeHash = await sha256Id(code)
+  const batch = writeBatch(database)
+  const currentCodeHash = currentInvite.data()?.codeHash
+
+  if (typeof currentCodeHash === 'string') {
+    batch.delete(doc(database, 'houseInviteCodes', currentCodeHash))
+  }
+  batch.set(doc(database, 'houseInviteCodes', codeHash), {
+    houseId,
+    ownerUid,
+    createdAt: serverTimestamp(),
+  })
+  batch.set(inviteRef, {
+    code,
+    codeHash,
+    updatedAt: serverTimestamp(),
+  })
+
+  await batch.commit()
+  return code
+}
+
+export async function joinHouseWithInvite(
+  value: string,
+  user: User,
+  displayName: string,
+): Promise<string> {
+  const database = getDatabase()
+  const code = value.trim().toLowerCase()
+  if (!/^[0-9a-f]{32}$/.test(code)) {
+    throw new Error('Confira o código de convite e tente novamente.')
+  }
+
+  const codeHash = await sha256Id(code)
+  const inviteSnapshot = await getDoc(
+    doc(database, 'houseInviteCodes', codeHash),
+  )
+  const houseId = inviteSnapshot.data()?.houseId
+  if (!inviteSnapshot.exists() || typeof houseId !== 'string') {
+    throw new Error('Código inválido ou expirado.')
+  }
+
+  const membershipRef = doc(database, 'users', user.uid, 'houses', houseId)
+  if ((await getDoc(membershipRef)).exists()) {
+    throw new Error('Você já faz parte desta casa.')
+  }
+
+  const memberName = displayName.trim()
+  if (!memberName) throw new Error('Informe seu nome antes de entrar na casa.')
+  const batch = writeBatch(database)
+  batch.set(doc(database, 'houses', houseId, 'members', user.uid), {
+    uid: user.uid,
+    role: 'member',
+    displayName: memberName,
+    joinedAt: serverTimestamp(),
+  })
+  batch.set(membershipRef, {
+    houseId,
+    role: 'member',
+    inviteHash: codeHash,
+    joinedAt: serverTimestamp(),
+  })
+  await batch.commit()
+  return houseId
+}
+
+export async function syncHouseMemberDisplayNames(
+  uid: string,
+  displayName: string,
+): Promise<void> {
+  const database = getDatabase()
+  const memberships = await getDocs(collection(database, 'users', uid, 'houses'))
+  await Promise.all(
+    memberships.docs.map(async (membership) => {
+      const memberRef = doc(database, 'houses', membership.id, 'members', uid)
+      const memberSnapshot = await getDoc(memberRef)
+      if (!memberSnapshot.exists()) {
+        throw new Error(`O vínculo com a casa ${membership.id} não foi encontrado.`)
+      }
+      if (memberSnapshot.data().displayName !== displayName) {
+        await updateDoc(memberRef, { displayName })
+      }
+    }),
   )
 }
 
@@ -268,25 +412,6 @@ export async function setHouseItemStatus(
     actorUid: userId,
     actorName: actorName.trim().slice(0, 80) || 'Morador',
     createdAt: serverTimestamp(),
-  })
-  await batch.commit()
-}
-
-export async function addHouseMember(
-  houseId: string,
-  memberUid: string,
-): Promise<void> {
-  const database = getDatabase()
-  const batch = writeBatch(database)
-  batch.set(doc(database, 'houses', houseId, 'members', memberUid), {
-    uid: memberUid,
-    role: 'member',
-    joinedAt: serverTimestamp(),
-  })
-  batch.set(doc(database, 'users', memberUid, 'houses', houseId), {
-    houseId,
-    role: 'member',
-    joinedAt: serverTimestamp(),
   })
   await batch.commit()
 }
