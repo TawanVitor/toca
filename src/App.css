@@ -1036,7 +1036,10 @@
 }
 
 .status-picker .rounded-select__menu {
+  right: 0;
+  left: auto;
   min-width: 150px;
+  transform-origin: top right;
 }
 
 .house-picker .rounded-select__menu {
@@ -1403,7 +1406,6 @@ input:focus-visible {
     gap: 8px;
   }
 
-  
   .brand-logo {
     width: 48px;
     height: 48px;

@@ -36,6 +36,7 @@ import {
   addHouseItem,
   createHouseInvite,
   createHouse,
+  deleteHouse,
   deleteHouseItem,
   joinHouseWithInvite,
   removeHouseMember,
@@ -317,6 +318,9 @@ function App() {
   const [showHouseHub, setShowHouseHub] = useState(false)
   const [footerQuoteIndex, setFooterQuoteIndex] = useState(0)
   const [itemPendingDelete, setItemPendingDelete] = useState<ShoppingItem | null>(null)
+  const [housePendingDelete, setHousePendingDelete] = useState<HouseMembership | null>(null)
+  const [deletingHouse, setDeletingHouse] = useState(false)
+  const [deleteHouseError, setDeleteHouseError] = useState('')
 
   useEffect(() => () => {
     if (itemLongPressTimerRef.current !== null) {
@@ -798,6 +802,24 @@ function App() {
     }
   }
 
+  async function confirmHouseDeletion() {
+    if (!user || !housePendingDelete) return
+
+    setDeletingHouse(true)
+    setDeleteHouseError('')
+    setActionError('')
+    setNotice('')
+    try {
+      await deleteHouse(housePendingDelete.id, user.uid)
+      setHousePendingDelete(null)
+      setNotice('Casa apagada.')
+    } catch (error) {
+      setDeleteHouseError(errorText(error))
+    } finally {
+      setDeletingHouse(false)
+    }
+  }
+
   async function copyHouseInvite() {
     if (!houseInviteCode) return
     setInviteError('')
@@ -1096,6 +1118,18 @@ function App() {
                           </li>
                         ))}
                       </ul>
+                      {selectedHouse.role === 'owner' && (
+                        <button
+                          className="text-button danger-button"
+                          type="button"
+                          onClick={() => {
+                            setDeleteHouseError('')
+                            setHousePendingDelete(selectedHouse)
+                          }}
+                        >
+                          Apagar casa
+                        </button>
+                      )}
                     </>
                   )}
                 </details>
@@ -1297,6 +1331,60 @@ function App() {
                 onClick={() => void confirmItemDeletion()}
               >
                 Excluir item
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {housePendingDelete && (
+        <div
+          className="delete-confirm-overlay"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deletingHouse) {
+              setHousePendingDelete(null)
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !deletingHouse) {
+              setHousePendingDelete(null)
+            }
+          }}
+        >
+          <section
+            className="delete-confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-house-title"
+            aria-describedby="delete-house-description"
+          >
+            <h2 id="delete-house-title">Apagar casa?</h2>
+            <p id="delete-house-description">
+              <strong>{housePendingDelete.name}</strong> e toda a lista serão
+              apagadas para todos os moradores. Não dá para desfazer.
+            </p>
+            {deleteHouseError && (
+              <p className="form-error" role="alert">
+                Não foi possível apagar a casa: {deleteHouseError}
+              </p>
+            )}
+            <div className="delete-confirm-actions">
+              <button
+                autoFocus
+                className="delete-cancel-button"
+                type="button"
+                onClick={() => setHousePendingDelete(null)}
+                disabled={deletingHouse}
+              >
+                Cancelar
+              </button>
+              <button
+                className="delete-confirm-button"
+                type="button"
+                onClick={() => void confirmHouseDeletion()}
+                disabled={deletingHouse}
+              >
+                {deletingHouse ? 'Apagando...' : 'Apagar casa'}
               </button>
             </div>
           </section>

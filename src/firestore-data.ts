@@ -4,7 +4,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -431,5 +433,57 @@ export async function removeHouseMember(
   const batch = writeBatch(database)
   batch.delete(doc(database, 'houses', houseId, 'members', memberUid))
   batch.delete(doc(database, 'users', memberUid, 'houses', houseId))
+  await batch.commit()
+}
+
+// A casa e o vínculo do responsável são apagados por último,
+// para que seja possível tentar de novo se algo falhar no meio.
+export async function deleteHouse(
+  houseId: string,
+  ownerUid: string,
+): Promise<void> {
+  const database = getDatabase()
+  const houseRef = doc(database, 'houses', houseId)
+
+  // 1. Invalida o convite para ninguém entrar durante a exclusão
+  const inviteRef = doc(database, 'houses', houseId, 'invite', 'current')
+  const invite = await getDocFromServer(inviteRef)
+  if (invite.exists()) {
+    const batch = writeBatch(database)
+    const codeHash = invite.data().codeHash
+    if (typeof codeHash === 'string') {
+      batch.delete(doc(database, 'houseInviteCodes', codeHash))
+    }
+    batch.delete(inviteRef)
+    await batch.commit()
+  }
+
+  // 2. Remove os outros moradores
+  const members = await getDocsFromServer(
+    collection(database, 'houses', houseId, 'members'),
+  )
+  for (const member of members.docs) {
+    if (member.id !== ownerUid) await removeHouseMember(houseId, member.id)
+  }
+
+  // 3. Apaga itens e histórico (um lote aceita no máximo 500 operações)
+  for (const name of ['items', 'activity']) {
+    const snapshot = await getDocsFromServer(
+      collection(database, 'houses', houseId, name),
+    )
+    for (let start = 0; start < snapshot.docs.length; start += 400) {
+      const batch = writeBatch(database)
+      snapshot.docs.slice(start, start + 400).forEach((entry) => {
+        batch.delete(entry.ref)
+      })
+      await batch.commit()
+    }
+  }
+
+  // 4. Apaga a casa e o vínculo do responsável de uma só vez
+  const batch = writeBatch(database)
+  batch.delete(houseRef)
+  batch.delete(doc(database, 'houses', houseId, 'members', ownerUid))
+  batch.delete(doc(database, 'users', ownerUid, 'houses', houseId))
   await batch.commit()
 }
