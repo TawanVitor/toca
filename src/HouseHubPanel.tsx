@@ -81,19 +81,6 @@ export default function HouseHubPanel({
               <path d="M12.5 4.5 7 10l5.5 5.5M7.5 10H17" />
             </svg>
           </button>
-          {onBack && (
-            <button
-              className="hub-back-icon-button"
-              type="button"
-              onClick={onBack}
-              aria-label="Voltar para minhas casas"
-              title="Voltar para minhas casas"
-            >
-              <svg viewBox="0 0 20 20" aria-hidden="true">
-                <path d="M12.5 4.5 7 10l5.5 5.5M7.5 10H17" />
-              </svg>
-            </button>
-          )}
         </div>
         <p className="eyebrow">JÁ TEM UMA TOCA?</p>
         <h2 id="join-house-title">Entre numa casa existente</h2>

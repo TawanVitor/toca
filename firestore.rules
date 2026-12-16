@@ -241,7 +241,10 @@ service cloud.firestore {
         && request.resource.data.name.size() <= 60
         && request.resource.data.updatedAt == request.time;
 
-      allow delete: if false;
+      // Só o responsável apaga, junto com o próprio vínculo (mesmo lote)
+      allow delete: if isHouseOwner(houseId)
+        && !existsAfter(memberPath(houseId, request.auth.uid))
+        && !existsAfter(userHousePath(request.auth.uid, houseId));
 
       match /members/{uid} {
         allow get: if isMember(houseId);
@@ -284,6 +287,10 @@ service cloud.firestore {
             || (signedIn()
               && request.auth.uid == uid
               && resource.data.role == 'member')
+            || (signedIn()
+              && request.auth.uid == uid
+              && resource.data.role == 'owner'
+              && !existsAfter(housePath(houseId)))
           );
 
       }
@@ -331,7 +338,8 @@ service cloud.firestore {
         allow read: if isMember(houseId);
         allow create: if isMember(houseId)
           && validActivityDocument(houseId);
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isHouseOwner(houseId);
       }
     }
   }
