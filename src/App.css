@@ -889,6 +889,11 @@
   z-index: 3;
 }
 
+/* O seletor aberto fica acima das outras linhas e do formulário */
+.status-picker:has(.rounded-select__trigger[aria-expanded='true']) {
+  z-index: 10;
+}
+
 .house-picker {
   z-index: 6;
   width: max-content;
@@ -1398,6 +1403,7 @@ input:focus-visible {
     gap: 8px;
   }
 
+  
   .brand-logo {
     width: 48px;
     height: 48px;
