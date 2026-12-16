@@ -6,6 +6,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react'
 import type { PluginListenerHandle } from '@capacitor/core'
 import {
@@ -35,6 +36,7 @@ import {
   addHouseItem,
   createHouseInvite,
   createHouse,
+  deleteHouseItem,
   joinHouseWithInvite,
   removeHouseMember,
   setHouseItemStatus,
@@ -119,6 +121,11 @@ const itemCategoryOptions = itemCategories.map((category) => ({
   value: category,
   label: category,
 }))
+const itemStatusOptions: SelectOption[] = [
+  { value: 'tem', label: 'Tem' },
+  { value: 'pouco', label: 'Pouco' },
+  { value: 'acabou', label: 'Acabou' },
+]
 
 function RoundedSelect({
   id,
@@ -282,6 +289,10 @@ function App() {
     houseId: string
     items: Map<string, ShoppingItem>
   } | null>(null)
+  const itemLongPressTimerRef = useRef<number | null>(null)
+  const itemLongPressOriginRef = useRef<{ x: number; y: number } | null>(null)
+  const deleteDialogCancelRef = useRef<HTMLButtonElement>(null)
+  const deleteDialogConfirmRef = useRef<HTMLButtonElement>(null)
   const [housesLoading, setHousesLoading] = useState(false)
   const [housesError, setHousesError] = useState('')
   const [items, setItems] = useState<ShoppingItem[]>([])
@@ -305,6 +316,48 @@ function App() {
   const [inviteError, setInviteError] = useState('')
   const [showHouseHub, setShowHouseHub] = useState(false)
   const [footerQuoteIndex, setFooterQuoteIndex] = useState(0)
+  const [itemPendingDelete, setItemPendingDelete] = useState<ShoppingItem | null>(null)
+
+  useEffect(() => () => {
+    if (itemLongPressTimerRef.current !== null) {
+      window.clearTimeout(itemLongPressTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!itemPendingDelete) return
+
+    const previousFocus = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+    deleteDialogCancelRef.current?.focus()
+
+    function handleDeleteDialogKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setItemPendingDelete(null)
+        return
+      }
+
+      if (event.key === 'Tab') {
+        const cancelButton = deleteDialogCancelRef.current
+        const confirmButton = deleteDialogConfirmRef.current
+        if (event.shiftKey && document.activeElement === cancelButton) {
+          event.preventDefault()
+          confirmButton?.focus()
+        } else if (!event.shiftKey && document.activeElement === confirmButton) {
+          event.preventDefault()
+          cancelButton?.focus()
+        }
+      }
+    }
+
+    document.addEventListener('keydown', handleDeleteDialogKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleDeleteDialogKeyDown)
+      if (previousFocus?.isConnected) previousFocus.focus()
+    }
+  }, [itemPendingDelete])
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -667,6 +720,66 @@ function App() {
     }
   }
 
+  async function handleDeleteItem(item: ShoppingItem) {
+    if (!selectedHouseId) return
+
+    setActionError('')
+    setNotice('')
+    try {
+      await deleteHouseItem(selectedHouseId, item.id)
+      setNotice(`"${item.name}" foi removido.`)
+    } catch (error) {
+      setActionError(errorText(error))
+    }
+  }
+
+  async function confirmItemDeletion() {
+    if (!itemPendingDelete) return
+    const item = itemPendingDelete
+    setItemPendingDelete(null)
+    await handleDeleteItem(item)
+  }
+
+  function cancelItemLongPress() {
+    if (itemLongPressTimerRef.current !== null) {
+      window.clearTimeout(itemLongPressTimerRef.current)
+      itemLongPressTimerRef.current = null
+    }
+    itemLongPressOriginRef.current = null
+  }
+
+  function startItemLongPress(
+    item: ShoppingItem,
+    event: ReactPointerEvent<HTMLLIElement>,
+  ) {
+    cancelItemLongPress()
+    if (
+      !event.isPrimary
+      || event.button !== 0
+      || !user
+      || (selectedHouse?.role !== 'owner' && item.createdBy !== user.uid)
+      || (event.target instanceof Element
+        && event.target.closest('button, a, input, select, [role="button"]'))
+    ) {
+      return
+    }
+
+    itemLongPressOriginRef.current = { x: event.clientX, y: event.clientY }
+    itemLongPressTimerRef.current = window.setTimeout(() => {
+      itemLongPressTimerRef.current = null
+      itemLongPressOriginRef.current = null
+      setItemPendingDelete(item)
+    }, 650)
+  }
+
+  function moveItemLongPress(event: ReactPointerEvent<HTMLLIElement>) {
+    const origin = itemLongPressOriginRef.current
+    if (!origin) return
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 10) {
+      cancelItemLongPress()
+    }
+  }
+
   async function handleRemoveMember(memberUid: string) {
     if (
       !selectedHouseId
@@ -963,7 +1076,9 @@ function App() {
                           <li key={member.uid}>
                             <span>
                               {member.uid === user.uid
-                                ? displayName
+                                ? member.role === 'owner'
+                                  ? 'Você'
+                                  : displayName
                                 : member.displayName || 'Morador'}
                               <small>{member.role === 'owner' ? 'Responsável' : 'Morador'}</small>
                             </span>
@@ -1032,23 +1147,36 @@ function App() {
                               className="item-row"
                               id={`house-item-${item.id}`}
                               key={item.id}
+                              onPointerDown={(event) => startItemLongPress(item, event)}
+                              onPointerMove={moveItemLongPress}
+                              onPointerUp={cancelItemLongPress}
+                              onPointerLeave={cancelItemLongPress}
+                              onPointerCancel={cancelItemLongPress}
+                              onContextMenu={(event) => {
+                                if (
+                                  selectedHouse?.role === 'owner'
+                                  || item.createdBy === user?.uid
+                                ) {
+                                  event.preventDefault()
+                                }
+                              }}
                             >
                               <span className="item-name">{item.name}</span>
                               <div className="item-controls">
-                                <select
-                                  className={`status-select status-${item.status}`}
+                                <RoundedSelect
+                                  id={`item-status-${item.id}`}
+                                  label={`Status de ${item.name}`}
+                                  rootClassName="status-picker"
+                                  triggerClassName={`status-select status-${item.status}`}
+                                  placement="below"
                                   value={item.status}
-                                  onChange={(event) => {
-                                    if (isItemStatus(event.target.value)) {
-                                      void updateStatus(item.id, event.target.value)
+                                  options={itemStatusOptions}
+                                  onChange={(status) => {
+                                    if (isItemStatus(status)) {
+                                      void updateStatus(item.id, status)
                                     }
                                   }}
-                                  aria-label={`Status de ${item.name}`}
-                                >
-                                  <option value="tem">tem</option>
-                                  <option value="pouco">pouco</option>
-                                  <option value="acabou">acabou</option>
-                                </select>
+                                />
                                 {item.status !== 'tem' && (
                                   <button
                                     className="row-bought"
@@ -1127,6 +1255,53 @@ function App() {
           </cite>
         </div>
       </footer>
+
+      {itemPendingDelete && (
+        <div
+          className="delete-confirm-overlay"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setItemPendingDelete(null)
+            }
+          }}
+        >
+          <section
+            className="delete-confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-confirm-title"
+            aria-describedby="delete-confirm-description"
+          >
+            <div className="delete-confirm-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" />
+              </svg>
+            </div>
+            <h2 id="delete-confirm-title">Excluir item?</h2>
+            <p id="delete-confirm-description">
+              <strong>{itemPendingDelete.name}</strong> será removido da lista da casa.
+            </p>
+            <div className="delete-confirm-actions">
+              <button
+                ref={deleteDialogCancelRef}
+                className="delete-cancel-button"
+                type="button"
+                onClick={() => setItemPendingDelete(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                ref={deleteDialogConfirmRef}
+                className="delete-confirm-button"
+                type="button"
+                onClick={() => void confirmItemDeletion()}
+              >
+                Excluir item
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   )
 }

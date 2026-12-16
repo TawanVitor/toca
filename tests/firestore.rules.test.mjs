@@ -108,6 +108,32 @@ test('allows a member to create an item but blocks an outsider', async () => {
   )
 })
 
+test('allows item creators and house owners to delete items, but blocks other members', async () => {
+  const residentDatabase = environment.authenticatedContext('resident').firestore()
+  await assertSucceeds(deleteDoc(doc(residentDatabase, 'houses/home/items/cafe')))
+
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'houses/home/items/owner-item'), {
+      name: 'Sabão',
+      category: 'Limpeza',
+      status: 'tem',
+      createdBy: 'owner',
+      updatedBy: 'owner',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  })
+
+  await assertFails(
+    deleteDoc(doc(residentDatabase, 'houses/home/items/owner-item')),
+  )
+
+  const ownerDatabase = environment.authenticatedContext('owner').firestore()
+  await assertSucceeds(
+    deleteDoc(doc(ownerDatabase, 'houses/home/items/owner-item')),
+  )
+})
+
 test('allows a user to query only their own household index', async () => {
   const database = environment.authenticatedContext('resident').firestore()
   const ownHouses = collection(database, 'users/resident/houses')

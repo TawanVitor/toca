@@ -379,6 +379,13 @@ export async function addHouseItem(
   })
 }
 
+export async function deleteHouseItem(
+  houseId: string,
+  itemId: string,
+): Promise<void> {
+  await deleteDoc(doc(getDatabase(), 'houses', houseId, 'items', itemId))
+}
+
 export async function setHouseItemStatus(
   houseId: string,
   itemId: string,
